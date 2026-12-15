@@ -164,6 +164,7 @@ type fakePlay struct {
 	mutate     func(*gplay.AndroidAppDeliveryData)
 	split      bool // serve an app-bundle style split set instead of one APK
 	tocFail    bool // reject the post-login toc call
+	noEmail    bool // AAS reply omits the account, as Google sometimes does
 	exchanges  int  // how many times the single-use OAuth token was spent
 	mu         sync.Mutex
 	downloaded bool
@@ -219,7 +220,10 @@ func newFakePlay(t *testing.T) *fakePlay {
 				fmt.Fprint(w, "Error=BadAuthentication\n")
 				return
 			}
-			fmt.Fprint(w, "Token=aas-token\nEmail=user@example.com\n")
+			fmt.Fprint(w, "Token=aas-token\n")
+			if !f.noEmail {
+				fmt.Fprint(w, "Email=user@example.com\n")
+			}
 			return
 		}
 		if f.badToken || r.PostForm.Get("Token") != "aas-token" {
@@ -756,5 +760,45 @@ func TestLoginRejectsNonOAuthToken(t *testing.T) {
 	}
 	if f.exchanges != 0 {
 		t.Errorf("a non-OAuth value reached the auth endpoint (%d exchanges)", f.exchanges)
+	}
+}
+
+// Google does not always echo the account. The token is already paid for by a
+// spent OAuth token, so it must be stored regardless; only the account is missing.
+func TestLoginKeepsTokenWhenReplyOmitsEmail(t *testing.T) {
+	f := newFakePlay(t)
+	f.noEmail = true
+	withFakePlay(t, f)
+	configFile := freshConfig(t)
+	env := map[string]string{"APKDL_OAUTH_TOKEN": "oauth2_4/test", "APKDL_CONFIG": configFile}
+	var stderr bytes.Buffer
+	code := run([]string{"-login"}, envOf(env), &stderr)
+	if code != exitError {
+		t.Fatalf("exit %d, want %d; stderr:\n%s", code, exitError, stderr.String())
+	}
+	if raw, err := os.ReadFile(configFile); err != nil || strings.TrimSpace(string(raw)) != "aas-token" {
+		t.Fatalf("token lost when the reply omitted the account: %q, %v", raw, err)
+	}
+	if !strings.Contains(stderr.String(), "did not say which account") {
+		t.Errorf("message does not explain the missing account: %s", stderr.String())
+	}
+	if _, err := os.ReadFile(emailPath(configFile)); err == nil {
+		t.Error("an empty account was written")
+	}
+}
+
+// With -e supplied, an email-less reply is not an error at all.
+func TestLoginWithoutReplyEmailUsesFlag(t *testing.T) {
+	f := newFakePlay(t)
+	f.noEmail = true
+	withFakePlay(t, f)
+	configFile := freshConfig(t)
+	env := map[string]string{"APKDL_OAUTH_TOKEN": "oauth2_4/test", "APKDL_CONFIG": configFile}
+	var stderr bytes.Buffer
+	if code := run([]string{"-login", "-e", "user@example.com"}, envOf(env), &stderr); code != exitOK {
+		t.Fatalf("exit %d, want 0; stderr:\n%s", code, stderr.String())
+	}
+	if em, _ := os.ReadFile(emailPath(configFile)); strings.TrimSpace(string(em)) != "user@example.com" {
+		t.Fatalf("stored account %q", em)
 	}
 }

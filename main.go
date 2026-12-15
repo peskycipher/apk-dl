@@ -222,18 +222,20 @@ func login(o *options, getenv func(string) string, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
+	// Persist the token as the very first thing after the exchange. Google does
+	// not always echo the account, and any later check could fail; neither may
+	// cost a token that a spent OAuth token bought.
+	if err := storeSecret(path, token, o.force); err != nil {
+		return fail(stderr, err)
+	}
 	if email != "" && account != "" && !strings.EqualFold(email, account) {
 		fmt.Fprintf(stderr, "apk-dl: signed in as %s, not %s; storing the account that actually signed in\n", account, email)
 	}
 	email = firstNonEmpty(account, email)
 	if email == "" {
-		return fail(stderr, errors.New("Play did not say which account the token belongs to; rerun with -e EMAIL"))
-	}
-	// Persist immediately, before verification: if Play's handshake below fails
-	// for a transient reason, the AAS token is still usable later, but a lost
-	// one would mean another sign-in.
-	if err := storeSecret(path, token, o.force); err != nil {
-		return fail(stderr, err)
+		fmt.Fprintf(stderr, "apk-dl: token stored in %s, but Google did not say which account it belongs to\n", path)
+		fmt.Fprintln(stderr, "apk-dl: downloads need the account name; pass -e EMAIL or set APKDL_EMAIL")
+		return exitError
 	}
 	if err := storeSecret(emailPath(path), email, true); err != nil {
 		return fail(stderr, err)

@@ -223,6 +223,7 @@ Common failures, all reported in one line on stderr:
 | `that is not a Play OAuth token` | a session cookie, Cookie header, or AUTH token was passed to `-login` instead of the `oauth2_4/…` cookie |
 | `... already exists; pass -force` | `-login` would replace the stored token (checked before the OAuth token is spent) |
 | `token stored, but Play refused it` | verification after storing failed; the token is kept for a retry |
+| `did not say which account it belongs to` | Google's reply omitted the email; the token is kept, pass `-e EMAIL` to finish |
 | `Google rejected the Play credentials` | stale/invalid token, or wrong account |
 | `has not accepted the Google Play terms of service` | account never opened Play; apk-dl will not accept them for you |
 | `no such package on this account's storefront` | typo, removed app, or not published in the account's country |
