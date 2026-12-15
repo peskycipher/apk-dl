@@ -682,8 +682,9 @@ func TestLoginRejectsNonOAuthToken(t *testing.T) {
 	for _, tc := range []struct {
 		value, want string
 	}{
-		{"SIDCC=SYNTHETIC-NOT-A-REAL-COOKIE", "session cookie"},
-		{"__Secure-1PSIDCC=SYNTHETIC-NOT-A-REAL-COOKIE", "session cookie"},
+		{"SIDCC=SYNTHETIC-NOT-A-REAL-COOKIE", "SIDCC is a Google account session cookie"},
+		{"__Secure-1PSIDCC=SYNTHETIC-NOT-A-REAL-COOKIE", "Google account session cookie"},
+		{"_gcl_au=SYNTHETIC; SID=SYNTHETIC; HSID=SYNTHETIC-NOT-A-REAL-SESSION", "Cookie header containing SID"},
 		{"ya29.a0AfH6SMA", "starts with oauth2_4/"},
 	} {
 		env := map[string]string{

@@ -188,11 +188,7 @@ func login(o *options, getenv func(string) string, stderr io.Writer) int {
 	// __Secure-*PSID*, SID, HSID, SSID) are not Play credentials, and sending
 	// one to the auth endpoint is a pointless exposure of the account.
 	if !strings.HasPrefix(oauth, "oauth2_") {
-		name := oauth
-		if i := strings.IndexByte(name, '='); i > 0 {
-			name = name[:i]
-		}
-		fmt.Fprintf(stderr, "apk-dl: that is not a Play OAuth token%s\n", hintNotOAuth(name))
+		fmt.Fprintf(stderr, "apk-dl: that is not a Play OAuth token%s\n", hintNotOAuth(oauth))
 		fmt.Fprintln(stderr, "  -login needs the oauth_token cookie from the EmbeddedSetup sign-in, which starts with oauth2_4/")
 		return exitUsage
 	}
@@ -246,19 +242,33 @@ func login(o *options, getenv func(string) string, stderr io.Writer) int {
 	return exitOK
 }
 
-// hintNotOAuth names what a rejected -login value looks like, since browser
-// session cookies are the usual mix-up. It never echoes the value: whatever it
-// is, it was offered as a credential.
-func hintNotOAuth(cookieName string) string {
-	upper := strings.ToUpper(cookieName)
-	switch {
-	case strings.Contains(upper, "SIDCC"), strings.Contains(upper, "PSID"), upper == "SID", upper == "HSID", upper == "SSID":
-		return ": " + cookieName + " is a google.com session cookie, not a Play credential — never paste those anywhere"
-	case cookieName == "":
-		return ""
-	default:
-		return ""
+// googleSessionCookies are the names Google uses for account sessions. A value
+// offered to -login that is one of these (or a Cookie header containing one) is
+// a session takeover risk, not a credential apk-dl can use.
+var googleSessionCookies = []string{
+	"SID", "HSID", "SSID", "APISID", "SAPISID", "SIDCC",
+	"__SECURE-1PSID", "__SECURE-3PSID", "__SECURE-OSID",
+	"__SECURE-1PAPISID", "__SECURE-3PAPISID",
+	"__SECURE-1PSIDTS", "__SECURE-3PSIDTS",
+	"__SECURE-1PSIDCC", "__SECURE-3PSIDCC",
+}
+
+// hintNotOAuth names what a rejected -login value looks like, since pasting a
+// browser session is the usual mistake. It never echoes any part of the value
+// beyond a recognised cookie name: whatever it is, it was offered as a secret.
+func hintNotOAuth(value string) string {
+	upper := strings.ToUpper(value)
+	for _, name := range googleSessionCookies {
+		switch {
+		case strings.HasPrefix(upper, name+"="):
+			return ": " + name + " is a Google account session cookie, not a Play credential" +
+				" — sign out of all devices if you pasted it anywhere"
+		case strings.Contains(upper, "; "+name+"="), strings.Contains(upper, ";"+name+"="):
+			return ": this is a Cookie header containing " + name +
+				", a Google account session, not a Play credential — sign out of all devices now"
+		}
 	}
+	return ""
 }
 
 func fail(stderr io.Writer, err error) int {
