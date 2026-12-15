@@ -12,9 +12,10 @@ apk-dl: wrote com.bitwarden.vault.apks (Bitwarden Password Manager 2026.12.0, AP
 ```
 
 Bitwarden ships as an Android App Bundle, so the output is `.apks` — a ZIP of the
-verified `base.apk` and its splits. Naming it `.apk` stops with a message that says
-so, since the base alone would install and then crash. An app that is not a bundle
-is written as an ordinary `.apk`.
+verified `base.apk` and its splits, installable with `adb install-multiple`.
+Naming it `.apk` stops with a message that says so, since the base alone would
+install and then crash. An app that is not a bundle is written as an ordinary
+`.apk`.
 
 Quote the URL: without quotes the shell interprets `&`.
 
@@ -166,10 +167,12 @@ What you get:
   Android App Bundle. All ABIs are inside the one file.
 - **An app-bundle split set** written to `.apks`, for a publisher that ships an
   AAB: `base.apk` plus `split_config.*.apk`, each verified, packed into one ZIP
-  container. apk-dl does not merge or re-sign them — install with `bundletool`
-  or SAI. Naming the output `.apk` for such an app stops with a message saying
-  exactly that, because a lone base APK installs and then crashes on a missing
-  native library.
+  container. apk-dl does not merge or re-sign them. Install the set with
+  `adb install-multiple base.apk split_config.*.apk`, or with SAI on the device
+  (bundletool itself expects its own `toc.pb`, which this archive does not carry).
+  Naming the output `.apk` for such an app stops with a message saying exactly
+  that, because a lone base APK installs and then crashes on a missing native
+  library.
 
 Not downloaded and not supported: **paid or DRM'd apps** (refused before any
 download), **expansion files (`.obb`)**, **asset packs**, and **specific older
