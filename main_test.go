@@ -162,6 +162,8 @@ type fakePlay struct {
 	badToken   bool
 	mutate     func(*gplay.AndroidAppDeliveryData)
 	split      bool // serve an app-bundle style split set instead of one APK
+	tocFail    bool // reject the post-login toc call
+	exchanges  int  // how many times the single-use OAuth token was spent
 	mu         sync.Mutex
 	downloaded bool
 	purchased  bool
@@ -206,6 +208,9 @@ func newFakePlay(t *testing.T) *fakePlay {
 	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		if r.PostForm.Get("service") == "ac2dm" {
+			f.mu.Lock()
+			f.exchanges++
+			f.mu.Unlock()
 			// AAS exchange: one-shot OAuth token in, long-lived AAS out.
 			if r.PostForm.Get("Token") != "oauth2_4/test" || r.PostForm.Get("Email") != "user@example.com" {
 				fmt.Fprint(w, "Error=BadAuthentication\n")
@@ -228,6 +233,11 @@ func newFakePlay(t *testing.T) *fakePlay {
 	})
 
 	mux.HandleFunc("/fdfe/toc", func(w http.ResponseWriter, r *http.Request) {
+		if f.tocFail {
+			w.Header().Set("Content-Type", "application/x-protobuf")
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer auth-token" {
 			t.Errorf("toc sent Authorization %q", r.Header.Get("Authorization"))
 		}
@@ -614,5 +624,53 @@ func TestStoreSecretForceAndMode(t *testing.T) {
 	}
 	if info, _ := os.Stat(filepath.Dir(path)); info.Mode().Perm() != 0o700 {
 		t.Fatalf("config dir mode %o, want 700", info.Mode().Perm())
+	}
+}
+
+// The OAuth token is single-use, so a refusal must happen before it is spent.
+func TestLoginRefusesBeforeSpendingOAuthToken(t *testing.T) {
+	f := newFakePlay(t)
+	withFakePlay(t, f)
+	configFile := freshConfig(t)
+	if err := storeSecret(configFile, "old-token", false); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"APKDL_EMAIL": "user@example.com", "APKDL_OAUTH_TOKEN": "oauth2_4/test", "APKDL_CONFIG": configFile,
+	}
+	var stderr bytes.Buffer
+	if code := run([]string{"-login"}, envOf(env), &stderr); code != exitError {
+		t.Fatalf("exit %d, want %d; stderr:\n%s", code, exitError, stderr.String())
+	}
+	if f.exchanges != 0 {
+		t.Errorf("the single-use OAuth token was spent (%d exchanges) before the -force refusal", f.exchanges)
+	}
+	if raw, _ := os.ReadFile(configFile); strings.TrimSpace(string(raw)) != "old-token" {
+		t.Errorf("existing token changed to %q on a refused login", raw)
+	}
+}
+
+// A transient Play failure after the exchange must not discard the new token.
+func TestLoginKeepsTokenWhenVerificationFails(t *testing.T) {
+	f := newFakePlay(t)
+	f.tocFail = true
+	withFakePlay(t, f)
+	configFile := freshConfig(t)
+	env := map[string]string{
+		"APKDL_EMAIL": "user@example.com", "APKDL_OAUTH_TOKEN": "oauth2_4/test", "APKDL_CONFIG": configFile,
+	}
+	var stderr bytes.Buffer
+	if code := run([]string{"-login"}, envOf(env), &stderr); code != exitError {
+		t.Fatalf("exit %d, want %d; stderr:\n%s", code, exitError, stderr.String())
+	}
+	raw, err := os.ReadFile(configFile)
+	if err != nil {
+		t.Fatalf("the AAS token was lost when verification failed: %v", err)
+	}
+	if strings.TrimSpace(string(raw)) != "aas-token" {
+		t.Fatalf("stored %q, want the exchanged AAS token", raw)
+	}
+	if !strings.Contains(stderr.String(), "token stored") {
+		t.Errorf("message does not say the token was kept: %s", stderr.String())
 	}
 }

@@ -196,19 +196,27 @@ func login(o *options, getenv func(string) string, stderr io.Writer) int {
 	}
 	c.device = defaultDevice(o.sdk)
 
-	token, err := c.requestAAS(ctx, email, oauth)
-	if err != nil {
-		return fail(stderr, err)
-	}
-	// Prove the token before saving it: a stored token Play refuses is worse
-	// than the error you got at login time.
-	if err := c.login(ctx, creds{email: email, token: token}); err != nil {
-		return fail(stderr, err)
-	}
+	// The OAuth token is single-use: the exchange below spends it. Everything
+	// that could refuse must therefore happen first, and whatever comes back
+	// must be saved before anything else can fail.
 	path, err := configPath(getenv)
 	if err != nil {
 		return fail(stderr, err)
 	}
+	if err := checkStorable(path, o.force); err != nil {
+		return fail(stderr, err)
+	}
+	if err := checkStorable(emailPath(path), true); err != nil {
+		return fail(stderr, err)
+	}
+
+	token, err := c.requestAAS(ctx, email, oauth)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	// Persist immediately, before verification: if Play's handshake below fails
+	// for a transient reason, the AAS token is still usable later, but a lost
+	// one would mean another sign-in.
 	if err := storeSecret(path, token, o.force); err != nil {
 		return fail(stderr, err)
 	}
@@ -216,6 +224,12 @@ func login(o *options, getenv func(string) string, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 	fmt.Fprintf(stderr, "apk-dl: stored a Play token for %s in %s\n", email, path)
+
+	if err := c.login(ctx, creds{email: email, token: token}); err != nil {
+		fmt.Fprintf(stderr, "apk-dl: token stored, but Play refused it in a test request: %s\n", explain(err))
+		fmt.Fprintln(stderr, "apk-dl: retry a download later; if it keeps failing, run 'apk-dl -login -force' with a fresh OAuth token")
+		return exitError
+	}
 	fmt.Fprintf(stderr, "apk-dl: downloads now need no credentials in the environment\n")
 	return exitOK
 }

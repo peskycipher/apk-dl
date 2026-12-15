@@ -96,15 +96,28 @@ func (c *client) requestAAS(ctx context.Context, email, oauthToken string) (stri
 	return token, nil
 }
 
+// checkStorable reports whether a secret can be written to path, without
+// touching it. It runs before any network work so a refusal cannot strand a
+// value that is expensive or impossible to get again.
+func checkStorable(path string, force bool) error {
+	if _, err := os.Stat(path); err == nil {
+		if !force {
+			return fmt.Errorf("%s already exists; pass -force to replace it", path)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("cannot check %s: %w", path, err)
+	}
+	if info, err := os.Stat(filepath.Dir(path)); err == nil && !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", filepath.Dir(path))
+	}
+	return nil
+}
+
 // storeSecret writes a secret 0600, creating its directory 0700. The file is
 // replaced atomically; an existing one is only replaced on request.
 func storeSecret(path, secret string, force bool) error {
-	if !force {
-		if _, err := os.Stat(path); err == nil {
-			return fmt.Errorf("%s already exists; pass -force to replace it", path)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("cannot check %s: %w", path, err)
-		}
+	if err := checkStorable(path, force); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("cannot create %s: %w", filepath.Dir(path), err)

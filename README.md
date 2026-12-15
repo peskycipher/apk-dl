@@ -94,9 +94,12 @@ cookie (`oauth2_4/…`) from the last `accounts.google.com` request. It is
 **single-use** — Google spends it the moment `-login` exchanges it, so a failed
 attempt needs a fresh one.
 
-`-login` verifies the new token against Play before saving it, writes the token
-and the email `0600` in a `0700` directory (atomically), and refuses to replace
-an existing token without `-force`. Location: `$APKDL_CONFIG`, else
+`-login` checks the destination first (an existing token needs `-force`), then
+exchanges the OAuth token and **immediately** stores the AAS token and email
+`0600` in a `0700` directory (atomically) — the OAuth token is single-use, so a
+refusal or a later failure must never throw away what it bought. It then makes a
+test request against Play and reports the result; if that test fails for a
+transient reason the token is kept and the download can be retried. Location: `$APKDL_CONFIG`, else
 `$XDG_CONFIG_HOME/apk-dl/token`, else `~/.config/apk-dl/token`; the email sits
 beside it as `email`.
 
@@ -191,7 +194,8 @@ Common failures, all reported in one line on stderr:
 |---|---|
 | `Play requires a signed-in account` | no stored token and no `APKDL_*` credentials |
 | `the OAuth token is single-use` | `-login` was given a token that was already spent |
-| `... already exists; pass -force` | `-login` would replace the stored token |
+| `... already exists; pass -force` | `-login` would replace the stored token (checked before the OAuth token is spent) |
+| `token stored, but Play refused it` | verification after storing failed; the token is kept for a retry |
 | `Google rejected the Play credentials` | stale/invalid token, or wrong account |
 | `has not accepted the Google Play terms of service` | account never opened Play; apk-dl will not accept them for you |
 | `no such package on this account's storefront` | typo, removed app, or not published in the account's country |
