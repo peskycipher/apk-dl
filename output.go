@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -16,10 +17,15 @@ import (
 	"time"
 )
 
-// saveAPK streams the delivery's one APK beside its destination, verifies it
-// against the hashes Google returned, and only then publishes it. On any
-// failure the partial file is removed and the destination is untouched.
+// saveAPK downloads every file the install needs, verifies each against the
+// hashes Google returned, and publishes them.
+//
+// A single-APK app is written straight to dst. An app-bundle delivery (base plus
+// splits) is written as a ZIP container of those exact files, named dst, which is
+// the .apks format bundletool, SAI and APKEditor understand; apk-dl does not merge
+// or re-sign anything.
 func saveAPK(ctx context.Context, dst string, dl *delivery, hc *http.Client, progress io.Writer) (int64, error) {
+	files := dl.files()
 	dir := filepath.Dir(dst)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(dst)+".part-*")
 	if err != nil {
@@ -34,7 +40,45 @@ func saveAPK(ctx context.Context, dst string, dl *delivery, hc *http.Client, pro
 		}
 	}()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.base.url, nil)
+	var total int64
+	if len(files) > 1 {
+		// Collect the split files in a scratch directory, then write the archive.
+		staged, written, err := collect(ctx, dl, files, hc, progress)
+		if err != nil {
+			return 0, err
+		}
+		defer os.RemoveAll(staged)
+		total, err = writeAPKS(tmp, staged, files)
+		if err != nil {
+			return 0, err
+		}
+		if written == 0 {
+			return 0, errors.New("download: Play delivered no content")
+		}
+	} else {
+		n, err := download(ctx, tmp, files[0], dl, hc, progress)
+		if err != nil {
+			return 0, err
+		}
+		total = n
+	}
+
+	if err := tmp.Sync(); err != nil {
+		return 0, fmt.Errorf("cannot flush %q: %w", tmpName, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return 0, fmt.Errorf("cannot close %q: %w", tmpName, err)
+	}
+	if err := publish(tmpName, dst); err != nil {
+		return 0, err
+	}
+	published = true
+	return total, nil
+}
+
+// download streams one artifact into f, hashing and verifying it as it goes.
+func download(ctx context.Context, f *os.File, file remoteFile, dl *delivery, hc *http.Client, progress io.Writer) (int64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, file.url, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -49,46 +93,107 @@ func saveAPK(ctx context.Context, dst string, dl *delivery, hc *http.Client, pro
 	}
 	res, err := hc.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("download: %w", err)
+		return 0, fmt.Errorf("download %s: %w", file.name, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
-		return 0, fmt.Errorf("download: HTTP %d: %s", res.StatusCode, truncate(string(body), 200))
+		return 0, fmt.Errorf("download %s: HTTP %d: %s", file.name, res.StatusCode, truncate(string(body), 200))
 	}
-	if res.ContentLength > 0 && dl.base.size > 0 && res.ContentLength != dl.base.size {
-		return 0, fmt.Errorf("download: Play offered %d bytes but advertised %d; retry", res.ContentLength, dl.base.size)
+	if res.ContentLength > 0 && file.size > 0 && res.ContentLength != file.size {
+		return 0, fmt.Errorf("download %s: Play offered %d bytes but advertised %d; retry", file.name, res.ContentLength, file.size)
 	}
 
 	s1, s256 := sha1.New(), sha256.New()
 	total := orZero(res.ContentLength)
 	if total == 0 {
-		total = dl.base.size
+		total = file.size
 	}
 	bar := newProgress(progress, total)
-	n, err := io.Copy(io.MultiWriter(tmp, s1, s256), io.TeeReader(res.Body, bar))
+	n, err := io.Copy(io.MultiWriter(f, s1, s256), io.TeeReader(res.Body, bar))
 	if err != nil {
-		return 0, fmt.Errorf("download interrupted after %s: %w", humanBytes(n), err)
+		return 0, fmt.Errorf("download %s interrupted after %s: %w", file.name, humanBytes(n), err)
 	}
-	if dl.base.size > 0 && n != dl.base.size {
-		return 0, fmt.Errorf("download incomplete: got %d of %d bytes", n, dl.base.size)
+	if file.size > 0 && n != file.size {
+		return 0, fmt.Errorf("download %s incomplete: got %d of %d bytes", file.name, n, file.size)
 	}
 	bar.done()
 
-	if err := verify(tmp, s1, s256, dl.base); err != nil {
-		return 0, err
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return 0, fmt.Errorf("cannot rewind %s: %w", file.name, err)
 	}
-	if err := tmp.Sync(); err != nil {
-		return 0, fmt.Errorf("cannot flush %q: %w", tmpName, err)
+	magic := make([]byte, 4)
+	if _, err := io.ReadFull(f, magic); err != nil || string(magic) != "PK\x03\x04" {
+		return 0, fmt.Errorf("downloaded %s is not an APK (no ZIP header); Play may have served an error page", file.name)
 	}
-	if err := tmp.Close(); err != nil {
-		return 0, fmt.Errorf("cannot close %q: %w", tmpName, err)
+	if file.sha256 != nil && !equalBytes(s256.Sum(nil), file.sha256) {
+		return 0, fmt.Errorf("checksum mismatch on %s: SHA-256 of the download does not match Google's; file discarded", file.name)
 	}
-	if err := publish(tmpName, dst); err != nil {
-		return 0, err
+	if file.sha1 != nil && !equalBytes(s1.Sum(nil), file.sha1) {
+		return 0, fmt.Errorf("checksum mismatch on %s: SHA-1 of the download does not match Google's; file discarded", file.name)
 	}
-	published = true
 	return n, nil
+}
+
+// collect downloads every artifact into one directory and returns it.
+func collect(ctx context.Context, dl *delivery, files []remoteFile, hc *http.Client, progress io.Writer) (string, int64, error) {
+	dir, err := os.MkdirTemp("", "apk-dl-splits-")
+	if err != nil {
+		return "", 0, err
+	}
+	var total int64
+	for _, file := range files {
+		f, err := os.Create(filepath.Join(dir, file.name))
+		if err != nil {
+			os.RemoveAll(dir)
+			return "", 0, err
+		}
+		n, err := download(ctx, f, file, dl, hc, progress)
+		f.Close()
+		if err != nil {
+			os.RemoveAll(dir)
+			return "", 0, err
+		}
+		total += n
+	}
+	return dir, total, nil
+}
+
+// writeAPKS packs already-verified APKs into one container, base first.
+func writeAPKS(dst *os.File, dir string, files []remoteFile) (int64, error) {
+	zw := zip.NewWriter(dst)
+	for _, file := range files {
+		src, err := os.Open(filepath.Join(dir, file.name))
+		if err != nil {
+			return 0, err
+		}
+		info, err := src.Stat()
+		if err != nil {
+			src.Close()
+			return 0, err
+		}
+		hdr := &zip.FileHeader{Name: file.name, Method: zip.Store, Modified: info.ModTime()}
+		// bundletool needs the split name recorded to install the set.
+		hdr.SetMode(0o644)
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			src.Close()
+			return 0, err
+		}
+		if _, err := io.Copy(w, src); err != nil {
+			src.Close()
+			return 0, err
+		}
+		src.Close()
+	}
+	if err := zw.Close(); err != nil {
+		return 0, err
+	}
+	info, err := dst.Stat()
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
 }
 
 // verify checks the APK against Play's hashes when it supplied them, and

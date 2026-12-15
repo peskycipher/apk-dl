@@ -1,10 +1,12 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -293,6 +295,7 @@ func newFakePlay(t *testing.T) *fakePlay {
 			},
 		}
 		if f.split {
+			// Separate artifacts, as Play serves an app bundle.
 			// Play's app-bundle answer: a base APK plus the files an install
 			// additionally needs, none of them implied by the base alone.
 			data.SplitDeliveryData = []*gplay.SplitDeliveryData{
@@ -440,13 +443,6 @@ func TestRunFailures(t *testing.T) {
 			setup:    func(f *fakePlay) { f.badToken = true },
 			wantExit: exitError,
 			wantMsg:  "Google rejected the Play credentials",
-		},
-		{
-			name:     "split-only delivery",
-			args:     func(dir string) []string { return []string{"-o", filepath.Join(dir, "a.apk"), testURL} },
-			setup:    func(f *fakePlay) { f.split = true },
-			wantExit: exitError,
-			wantMsg:  "delivered as a split set (config.arm64_v8a, config.xxhdpi)",
 		},
 		{
 			name:     "paid app",
@@ -826,5 +822,46 @@ func TestLoginWithoutReplyEmailUsesFlag(t *testing.T) {
 	}
 	if em, _ := os.ReadFile(emailPath(configFile)); strings.TrimSpace(string(em)) != "user@example.com" {
 		t.Fatalf("stored account %q", em)
+	}
+}
+
+// An app-bundle delivery must be packaged, not refused: a lone base APK would
+// install and crash. The result is an .apks container holding every piece.
+func TestSplitDeliveryPackagesAPKS(t *testing.T) {
+	f := newFakePlay(t)
+	f.split = true
+	withFakePlay(t, f)
+	out := filepath.Join(t.TempDir(), "bundle.apks")
+	var stderr bytes.Buffer
+	if code := run([]string{"-o", out, testURL}, testEnv(freshConfig(t)), &stderr); code != exitOK {
+		t.Fatalf("exit %d, want 0; stderr:\n%s", code, stderr.String())
+	}
+	zr, err := zip.OpenReader(out)
+	if err != nil {
+		t.Fatalf("output is not a ZIP: %v", err)
+	}
+	defer zr.Close()
+	var names []string
+	for _, file := range zr.File {
+		names = append(names, file.Name)
+	}
+	want := []string{"base.apk", "split_config.arm64_v8a.apk", "split_config.xxhdpi.apk"}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Fatalf("archive holds %v, want %v (base first)", names, want)
+	}
+	rc, err := zr.Open("base.apk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	body, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(body, f.apk) {
+		t.Error("base.apk inside the archive differs from what Play served")
+	}
+	if !strings.Contains(stderr.String(), "wrote "+out) {
+		t.Errorf("no summary line: %s", stderr.String())
 	}
 }

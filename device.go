@@ -2,16 +2,22 @@ package main
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/peskycipher/apk-dl/internal/gplay"
 	"google.golang.org/protobuf/proto"
 )
 
-// singleAPKVersionCode is the highest Play Store client version that predates
-// split delivery. Presenting it makes Play synthesize one monolithic,
-// universal APK instead of base + split_config.*.apk pieces.
-const singleAPKVersionCode = 80919999
+// vendingVersionCode is the Play Store client version this client claims:
+// Vending 45.8.21-31, the same identity the device profile's User-Agent names.
+//
+// It must be current. An old version code (the 80919999 "single APK" era one)
+// makes Play answer details with a doc that has no versionCode at all and refuse
+// purchase and delivery with DF-DFERH-01, which looks like an auth failure but
+// is not.
+const vendingVersionCode = 84582130
 
 // device is the handset apk-dl pretends to be. Play's answers depend on it:
 // the SDK level decides compatibility and the ABI list decides which native
@@ -36,6 +42,10 @@ type device struct {
 	density      int
 	width        int
 	height       int
+	country      string // storefront country Play should quote, e.g. "au"
+	lang         string // storefront language, e.g. "en"
+	timeZone     string // IANA zone reported to Play
+
 }
 
 func defaultDevice(sdk int) device {
@@ -102,14 +112,43 @@ func defaultDevice(sdk int) device {
 			"javax.obex",
 			"org.apache.http.legacy",
 		},
-		density: 420,
-		width:   1080,
-		height:  2424,
+		density:  420,
+		width:    1080,
+		height:   2424,
+		country:  "us",
+		lang:     "en",
+		timeZone: "UTC",
 	}
 }
 
+// applyLocale points the device at the storefront the account actually sees.
+// Play geo-blocks a package delivered to a country it is not sold in, so a US
+// device asking for an AU-priced app is answered "unavailable" even though the
+// account owns nothing there.
+func (d device) applyLocale(country, lang, zone string) device {
+	if country != "" {
+		d.country = strings.ToLower(country)
+	}
+	if lang != "" {
+		d.lang = strings.ToLower(lang)
+	}
+	if zone != "" {
+		d.timeZone = zone
+	}
+	d.locales = []string{d.lang + "_" + strings.ToUpper(d.country)}
+	return d
+}
+
+// userAgent is the full Android-Finsky identity a real Play Store client sends.
+// Play keys compatibility and details on it; a bare "(sdk=…)" string gets a
+// doc with no versionCode, which then poisons every later request.
 func (d device) userAgent() string {
-	return fmt.Sprintf("Android-Finsky (sdk=%d,versionCode=%d)", d.sdk, singleAPKVersionCode)
+	vending := strconv.Itoa(vendingVersionCode)
+	return fmt.Sprintf(
+		"Android-Finsky/45.8.21-31 [0] [PR] 747433787 (api=3,versionCode=%s,sdk=%d,device=%s,hardware=%s,product=%s,platformVersionRelease=%s,model=%s,buildId=%s,isWideScreen=0,supportedAbis=%s)",
+		vending, d.sdk, d.deviceID, d.product, d.product, d.release, d.model, d.buildID,
+		strings.Join(d.platforms, ";"),
+	)
 }
 
 // checkinRequest asks Play for a fresh GSF ID: the anonymous device identity
@@ -119,8 +158,8 @@ func (d device) checkinRequest() *gplay.AndroidCheckinRequest {
 		Id:       proto.Int64(0),
 		Version:  proto.Int32(3),
 		Fragment: proto.Int32(0),
-		Locale:   proto.String("en_US"),
-		TimeZone: proto.String("UTC"),
+		Locale:   proto.String(d.lang + "_" + strings.ToUpper(d.country)),
+		TimeZone: proto.String(d.timeZone),
 		Checkin: &gplay.AndroidCheckinProto{
 			Build: &gplay.AndroidBuildProto{
 				Id:             proto.String(d.fingerprint),

@@ -89,6 +89,7 @@ type appInfo struct {
 
 // remoteFile is one downloadable APK plus Google's own hashes for it.
 type remoteFile struct {
+	name   string // split name, empty for the base APK
 	size   int64
 	sha1   []byte
 	sha256 []byte
@@ -100,8 +101,14 @@ type remoteFile struct {
 type delivery struct {
 	packageName string
 	base        remoteFile
+	splits      []remoteFile
 	cookies     []*http.Cookie
 	userAgent   string // the same client identity the delivery was requested with
+}
+
+// files is every artifact the install needs, base first.
+func (d *delivery) files() []remoteFile {
+	return append([]remoteFile{d.base}, d.splits...)
 }
 
 type client struct {
@@ -157,14 +164,14 @@ func (c *client) login(ctx context.Context, cr creds) error {
 func (c *client) baseHeaders() http.Header {
 	h := http.Header{}
 	h.Set("User-Agent", c.device.userAgent())
-	h.Set("Accept-Language", "en-US")
+	h.Set("Accept-Language", c.device.lang+"-"+strings.ToUpper(c.device.country))
 	h.Set("X-DFE-Encoded-Targets", dfeTargets)
 	h.Set("X-DFE-Phenotype", dfePhenotype)
 	h.Set("X-DFE-Client-Id", "am-android-google")
 	h.Set("X-DFE-Network-Type", "4")
 	h.Set("X-DFE-Content-Filters", "")
 	h.Set("X-DFE-Request-Params", "timeoutMs=4000")
-	h.Set("X-DFE-UserLanguages", "en_US")
+	h.Set("X-DFE-UserLanguages", c.device.lang+"_"+strings.ToUpper(c.device.country))
 	h.Set("X-DFE-MCCMNC", "310")
 	h.Set("X-Limit-Ad-Tracking-Enabled", "false")
 	if c.token != "" {
@@ -258,8 +265,8 @@ func (c *client) authToken(ctx context.Context, cr creds) (string, error) {
 		"callerSig":                    {playClientSig},
 		"google_play_services_version": {strconv.FormatInt(c.device.gsfVersion, 10)},
 		"sdk_version":                  {strconv.Itoa(c.device.sdk)},
-		"device_country":               {"us"},
-		"lang":                         {"en"},
+		"device_country":               {c.device.country},
+		"lang":                         {c.device.lang},
 		"has_permission":               {"1"},
 		"add_account":                  {"1"},
 		"accountType":                  {"HOSTED_OR_GOOGLE"},
@@ -359,7 +366,11 @@ func (c *client) acquireDelivery(ctx context.Context, packageName string, versio
 	query := url.Values{
 		"ot":  {"1"},
 		"doc": {packageName},
-		"vc":  {strconv.Itoa(int(versionCode))},
+	}
+	// Play serves the current version when no vc is given. That is the normal
+	// path, because details often omits versionCode for an un-acquired app.
+	if versionCode > 0 {
+		query.Set("vc", strconv.Itoa(int(versionCode)))
 	}
 	wrapper, err := c.fdfeAt(ctx, deliveryBaseURL, http.MethodGet, "delivery", query, nil, "")
 	var data *gplay.AndroidAppDeliveryData
@@ -388,19 +399,6 @@ func (c *client) acquireDelivery(ctx context.Context, packageName string, versio
 			return nil, err
 		}
 	}
-	// A base URL with no splits is one complete, installable APK. When Play
-	// returns splitDeliveryData, the installable app is base + every split
-	// (app-bundle delivery); a lone base APK would install but crash on missing
-	// native libraries and resources, so refusing beats writing a broken file.
-	if splits := data.GetSplitDeliveryData(); len(splits) > 0 {
-		names := make([]string, 0, len(splits))
-		for _, sp := range splits {
-			names = append(names, sp.GetName())
-		}
-		return nil, &playError{"delivery", fmt.Sprintf(
-			"%s %d is delivered as a split set (%s), not a single APK; apk-dl only writes one installable APK — merge these with bundletool or APKEditor instead",
-			packageName, versionCode, strings.Join(names, ", "))}
-	}
 	if data.GetDownloadUrl() == "" {
 		return nil, &playError{"delivery", fmt.Sprintf("%s: Play returned no download URL for version %d; the app may be paid, pre-registered or unavailable for this device", packageName, versionCode)}
 	}
@@ -409,10 +407,25 @@ func (c *client) acquireDelivery(ctx context.Context, packageName string, versio
 		out.cookies = append(out.cookies, &http.Cookie{Name: ck.GetName(), Value: ck.GetValue()})
 	}
 	out.base = remoteFile{
+		name:   "base.apk",
 		size:   data.GetDownloadSize(),
 		sha1:   normalizeHash(data.GetSha1(), 20),
 		sha256: normalizeHash(data.GetSha256(), 32),
 		url:    data.GetDownloadUrl(),
+	}
+	// An app published as an Android App Bundle arrives as base + split files,
+	// each useless alone. They are all downloaded and packaged together.
+	for _, sp := range data.GetSplitDeliveryData() {
+		if sp.GetDownloadUrl() == "" {
+			return nil, fmt.Errorf("%s: Play listed split %q without a download URL", packageName, sp.GetName())
+		}
+		out.splits = append(out.splits, remoteFile{
+			name:   "split_" + sp.GetName() + ".apk",
+			size:   sp.GetDownloadSize(),
+			sha1:   normalizeHash(sp.GetSha1(), 20),
+			sha256: normalizeHash(sp.GetSha256(), 32),
+			url:    sp.GetDownloadUrl(),
+		})
 	}
 	return out, nil
 }
@@ -423,7 +436,9 @@ func (c *client) purchase(ctx context.Context, packageName string, versionCode i
 	form := url.Values{
 		"ot":  {"1"},
 		"doc": {packageName},
-		"vc":  {strconv.Itoa(int(versionCode))},
+	}
+	if versionCode > 0 {
+		form.Set("vc", strconv.Itoa(int(versionCode)))
 	}
 	wrapper, err := c.fdfe(ctx, http.MethodPost, "purchase", nil, []byte(form.Encode()), "application/x-www-form-urlencoded; charset=UTF-8")
 	if err != nil {

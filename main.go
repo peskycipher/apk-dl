@@ -161,6 +161,12 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
+	if len(dl.splits) > 0 && !strings.EqualFold(filepath.Ext(o.output), ".apks") {
+		return fail(stderr, fmt.Errorf(
+			"%s is published as an Android App Bundle: Play serves base + %d splits (%s), which only install together\n"+
+				"  fix: name the output with .apks, e.g. -o %s.apks — add the splits to bundletool or SAI to install",
+			pkg, len(dl.splits), splitNames(dl.splits), strings.TrimSuffix(o.output, filepath.Ext(o.output))))
+	}
 	written, err := saveAPK(ctx, o.output, dl, c.http, stderr)
 	if err != nil {
 		return fail(stderr, err)
@@ -170,7 +176,11 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	if version == "" {
 		version = fmt.Sprint(info.VersionCode)
 	}
-	fmt.Fprintf(stderr, "apk-dl: wrote %s (%s %s, %s)\n", o.output, orFallback(info.Title, pkg), version, humanBytes(written))
+	kind := "APK"
+	if len(dl.splits) > 0 {
+		kind = fmt.Sprintf("APKS archive of base + %d splits", len(dl.splits))
+	}
+	fmt.Fprintf(stderr, "apk-dl: wrote %s (%s %s, %s, %s)\n", o.output, orFallback(info.Title, pkg), version, kind, humanBytes(written))
 	return exitOK
 }
 
@@ -359,9 +369,12 @@ func checkPackageID(pkg string) error {
 // validateOutput rejects paths that cannot become an APK file, before any
 // network work happens.
 func validateOutput(path string) error {
-	ext := strings.ToLower(filepath.Ext(path))
-	if ext != ".apk" {
-		return fmt.Errorf("output %q must end in .apk", path)
+	// .apk is one APK; .apks is the ZIP container of an app-bundle's base and
+	// splits, which is what a bundle delivery produces.
+	switch ext := strings.ToLower(filepath.Ext(path)); ext {
+	case ".apk", ".apks":
+	default:
+		return fmt.Errorf("output %q must end in .apk (or .apks for an app bundle)", path)
 	}
 	if info, err := os.Stat(path); err == nil {
 		if info.IsDir() {
@@ -421,6 +434,15 @@ func credentials(o *options, getenv func(string) string) (creds, error) {
   see README.md "Credentials"`)
 	}
 	return creds{email: email, token: token, isAUTH: o.authToken}, nil
+}
+
+// splitNames lists the split names for an error message.
+func splitNames(splits []remoteFile) string {
+	names := make([]string, 0, len(splits))
+	for _, sp := range splits {
+		names = append(names, strings.TrimSuffix(strings.TrimPrefix(sp.name, "split_"), ".apk"))
+	}
+	return strings.Join(names, ", ")
 }
 
 func orFallback(s, fallback string) string {
