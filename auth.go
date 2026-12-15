@@ -49,7 +49,11 @@ func emailPath(tokenPath string) string {
 // requestAAS exchanges a single-use OAuth token for the account's long-lived
 // AAS token. This is the same token= exchange the Play Store's account manager
 // performs; Google rejects it once the OAuth token has been spent.
-func (c *client) requestAAS(ctx context.Context, email, oauthToken string) (string, error) {
+//
+// The email may be empty: Google then answers with the account the token
+// belongs to, which is what lets `-login` work with no input beyond signing in.
+// The returned account is the authoritative one.
+func (c *client) requestAAS(ctx context.Context, email, oauthToken string) (token, account string, err error) {
 	form := url.Values{
 		"Email":                        {email},
 		"Token":                        {oauthToken},
@@ -69,7 +73,7 @@ func (c *client) requestAAS(ctx context.Context, email, oauthToken string) (stri
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, authURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", "GoogleAuth/1.4")
@@ -78,22 +82,22 @@ func (c *client) requestAAS(ctx context.Context, email, oauthToken string) (stri
 	c.logf("auth: exchanging the OAuth token for an AAS token")
 	res, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("auth: %w", err)
+		return "", "", fmt.Errorf("auth: %w", err)
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return "", fmt.Errorf("auth: reading response: %w", err)
+		return "", "", fmt.Errorf("auth: reading response: %w", err)
 	}
 	values := parseForm(string(raw))
 	if problem := values.Get("Error"); problem != "" {
-		return "", fmt.Errorf("%w: %s; the OAuth token is single-use, so obtain a fresh one", errOAuth, problem)
+		return "", "", fmt.Errorf("%w: %s; the sign-in token is single-use, so sign in again", errOAuth, problem)
 	}
-	token := firstNonEmpty(values.Get("Token"), values.Get("token"))
+	token = firstNonEmpty(values.Get("Token"), values.Get("token"))
 	if token == "" {
-		return "", fmt.Errorf("auth: no AAS token in the reply (HTTP %d): %s", res.StatusCode, truncate(string(raw), 200))
+		return "", "", fmt.Errorf("auth: no AAS token in the reply (HTTP %d): %s", res.StatusCode, truncate(string(raw), 200))
 	}
-	return token, nil
+	return token, strings.TrimSpace(values.Get("Email")), nil
 }
 
 // checkStorable reports whether a secret can be written to path, without

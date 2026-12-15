@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // errHelp marks a request for the usage text: it is not a failure.
@@ -40,15 +41,17 @@ func main() {
 }
 
 type options struct {
-	output    string
-	appURL    string
-	email     string
-	tokenFile string
-	authToken bool
-	verbose   bool
-	sdk       int
-	login     bool
-	force     bool
+	output       string
+	appURL       string
+	email        string
+	tokenFile    string
+	authToken    bool
+	verbose      bool
+	sdk          int
+	login        bool
+	force        bool
+	browser      string
+	loginTimeout time.Duration
 }
 
 func parseFlags(args []string, stderr io.Writer) (*options, error) {
@@ -59,8 +62,10 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 	fs.StringVar(&o.email, "e", "", "Google account email (default $APKDL_EMAIL)")
 	fs.StringVar(&o.tokenFile, "t", "", "file containing the Play token (default $APKDL_TOKEN_FILE, else $APKDL_TOKEN)")
 	fs.BoolVar(&o.authToken, "auth", false, "treat the token as a short-lived AUTH token instead of an AAS token")
-	fs.BoolVar(&o.login, "login", false, "exchange a one-shot Play OAuth token for a stored AAS token and exit")
+	fs.BoolVar(&o.login, "login", false, "sign in to Google in a browser and store a Play token, then exit")
 	fs.BoolVar(&o.force, "force", false, "with -login, replace an already stored token")
+	fs.StringVar(&o.browser, "browser", "", "with -login, path to the Chrome/Chromium binary to drive (default: found on PATH)")
+	fs.DurationVar(&o.loginTimeout, "login-timeout", 5*time.Minute, "with -login, how long to wait for the Google sign-in")
 	fs.BoolVar(&o.verbose, "v", false, "log each Play request to stderr")
 	fs.IntVar(&o.sdk, "sdk", 35, "device API level to present to Play")
 	fs.Usage = func() {
@@ -173,26 +178,14 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 // long-lived AAS token, prove it works, and store it.
 func login(o *options, getenv func(string) string, stderr io.Writer) int {
 	email := firstNonEmpty(o.email, getenv("APKDL_EMAIL"))
+	// Signing in with a browser is the normal path. A token pasted into
+	// APKDL_OAUTH_TOKEN is still honoured for headless machines.
 	oauth := strings.TrimSpace(getenv("APKDL_OAUTH_TOKEN"))
-	if oauth == "" {
-		fmt.Fprintln(stderr, `apk-dl: -login needs a one-shot Play OAuth token in APKDL_OAUTH_TOKEN
-  get one: sign in at https://accounts.google.com/EmbeddedSetup with devtools open, then copy
-  the oauth_token cookie (oauth2_4/...) from the last accounts.google.com request`)
-		return exitUsage
-	}
-	if email == "" {
-		fmt.Fprintln(stderr, "apk-dl: -login needs the account email in APKDL_EMAIL (or -e)")
-		return exitUsage
-	}
-	// Catch the common mistake cheaply: google.com session cookies (SIDCC,
-	// __Secure-*PSID*, SID, HSID, SSID) are not Play credentials, and sending
-	// one to the auth endpoint is a pointless exposure of the account.
-	if !strings.HasPrefix(oauth, "oauth2_") {
+	if oauth != "" && !strings.HasPrefix(oauth, "oauth2_") {
 		fmt.Fprintf(stderr, "apk-dl: that is not a Play OAuth token%s\n", hintNotOAuth(oauth))
-		fmt.Fprintln(stderr, "  -login needs the oauth_token cookie from the EmbeddedSetup sign-in, which starts with oauth2_4/")
+		fmt.Fprintln(stderr, "  drop APKDL_OAUTH_TOKEN to sign in with a browser instead")
 		return exitUsage
 	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -218,9 +211,23 @@ func login(o *options, getenv func(string) string, stderr io.Writer) int {
 		return fail(stderr, err)
 	}
 
-	token, err := c.requestAAS(ctx, email, oauth)
+	if oauth == "" {
+		oauth, err = loginViaBrowser(ctx, o, stderr)
+		if err != nil {
+			return fail(stderr, err)
+		}
+	}
+
+	token, account, err := c.requestAAS(ctx, email, oauth)
 	if err != nil {
 		return fail(stderr, err)
+	}
+	if email != "" && account != "" && !strings.EqualFold(email, account) {
+		fmt.Fprintf(stderr, "apk-dl: signed in as %s, not %s; storing the account that actually signed in\n", account, email)
+	}
+	email = firstNonEmpty(account, email)
+	if email == "" {
+		return fail(stderr, errors.New("Play did not say which account the token belongs to; rerun with -e EMAIL"))
 	}
 	// Persist immediately, before verification: if Play's handshake below fails
 	// for a transient reason, the AAS token is still usable later, but a lost

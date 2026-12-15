@@ -33,8 +33,9 @@ Quote the URL: without quotes the shell interprets `&`.
 
 | | |
 |---|---|
-| Go | 1.23 or newer (built with 1.27) |
-| Third-party Go module | `google.golang.org/protobuf` — nothing else |
+| Go | 1.25 or newer |
+| Third-party Go modules | `google.golang.org/protobuf`; `github.com/chromedp/chromedp` (only for the browser step of `-login`) |
+| Browser (for `-login`) | any Chromium-family browser: Chromium, Chrome, Brave, Edge |
 | Protobuf compiler | `protoc` + `protoc-gen-go`, **only** to regenerate `internal/gplay/apkdl.pb.go`; the generated file is committed |
 | Google account | one that can see the app, with a Play token (below) |
 | Network | direct HTTPS to `android.clients.google.com`; proxies via `HTTP(S)_PROXY` |
@@ -75,35 +76,46 @@ Two kinds are accepted:
 
 ### Getting the token: `apk-dl -login`
 
-apk-dl obtains and stores the long-lived AAS token itself, from the single-use
-OAuth token Google issues once per sign-in:
+The only thing `-login` asks of you is signing in to your Google account. It
+opens a browser at Google's sign-in page, waits for you to finish, reads the
+one-shot OAuth token straight out of the browser's cookie store, exchanges it
+for the long-lived AAS token, and stores that:
 
 ```console
-$ export APKDL_EMAIL='you@gmail.com'
-$ export APKDL_OAUTH_TOKEN='oauth2_4/…'
 $ apk-dl -login
-apk-dl: auth: exchanging the OAuth token for an AAS token
+apk-dl: opening a browser to sign in to Google
+   … sign in in the window that opens …
 apk-dl: stored a Play token for you@gmail.com in /home/you/.config/apk-dl/token
 apk-dl: downloads now need no credentials in the environment
 ```
 
-Not a valid value: any Google account session cookie — `SID`, `HSID`, `SSID`,
-`APISID`, `SAPISID`, `SIDCC`, `__Secure-{1,3}P{SID,APISID,SIDTS,SIDCC}`, `OSID` — whether
-pasted alone or as a whole `Cookie:` header, and likewise an AUTH token
-(`ya29.…`) or a password. Those are not credentials apk-dl can use, and a session
-cookie is an account-takeover risk: rotate it if it was ever shared. `-login`
-rejects such values before making a request, never echoes more than a recognised
-cookie name, and names the mistake.
+The window is a browser with its own throwaway profile, deleted afterwards; your
+normal browser profile and its session are never used or modified. The account
+name comes from Google's reply, so you do not have to type it either. `-login`
+gives up after `-login-timeout` (default 5m) and needs a Chromium-family browser
+(Chromium, Chrome, Brave, Edge) — pick one with `-browser /path/to/chrome` if it
+cannot find yours.
 
-Getting `APKDL_OAUTH_TOKEN`: open
-<https://accounts.google.com/EmbeddedSetup> with browser devtools on the
-Network tab, sign in, accept the terms if prompted, then take the `oauth_token`
-cookie (`oauth2_4/…`) from the last `accounts.google.com` request. It is
-**single-use** — Google spends it the moment `-login` exchanges it, so a failed
-attempt needs a fresh one.
+Headless machines (a server with no display) can paste the token instead:
+
+```console
+$ export APKDL_EMAIL='you@gmail.com'
+$ export APKDL_OAUTH_TOKEN='oauth2_4/…'    # from an accounts.google.com sign-in
+$ apk-dl -login
+```
+
+The pasted token is single-use — Google spends it the moment `-login` exchanges
+it, so a failed attempt needs a fresh one. Not a valid value in either path: any
+Google account session cookie — `SID`, `HSID`, `SSID`, `APISID`, `SAPISID`,
+`SIDCC`, `__Secure-{1,3}P{SID,APISID,SIDTS,SIDCC}`, `OSID` — whether pasted alone or as
+a whole `Cookie:` header, and likewise an AUTH token (`ya29.…`) or a password.
+Those are not credentials apk-dl can use, and a session cookie is an
+account-takeover risk: rotate it if it was ever shared. `-login` rejects such
+values before making a request, never echoes more than a recognised cookie name,
+and names the mistake.
 
 `-login` checks the destination first (an existing token needs `-force`), then
-exchanges the OAuth token and **immediately** stores the AAS token and email
+exchanges the OAuth token and **immediately** stores the AAS token and account
 `0600` in a `0700` directory (atomically) — the OAuth token is single-use, so a
 refusal or a later failure must never throw away what it bought. It then makes a
 test request against Play and reports the result; if that test fails for a
@@ -161,9 +173,13 @@ usage: apk-dl -o FILE.apk PLAY_URL
        apk-dl -login
 
   -auth        treat the token as a short-lived AUTH token instead of an AAS token
+  -browser string
+               with -login, Chrome/Chromium binary to drive (default: found on PATH)
   -e string    Google account email (default $APKDL_EMAIL)
   -force       with -login, replace an already stored token
-  -login       exchange a one-shot Play OAuth token for a stored AAS token and exit
+  -login       sign in to Google in a browser and store the resulting Play token
+  -login-timeout duration
+               with -login, how long to wait for the sign-in (default 5m0s)
   -o string    write the APK to this file (required)
   -sdk int     device API level to present to Play (default 35)
   -t string    file containing the Play token (default $APKDL_TOKEN_FILE, else $APKDL_TOKEN)
@@ -201,7 +217,9 @@ Common failures, all reported in one line on stderr:
 | Message | Cause |
 |---|---|
 | `Play requires a signed-in account` | no stored token and no `APKDL_*` credentials |
-| `the OAuth token is single-use` | `-login` was given a token that was already spent |
+| `the sign-in token is single-use` | `-login` was given a pasted token that was already spent |
+| `cannot start a browser for sign-in` | no Chromium-family browser found; pass `-browser` or paste a token |
+| `the browser window closed` | the sign-in window was closed before finishing |
 | `that is not a Play OAuth token` | a session cookie, Cookie header, or AUTH token was passed to `-login` instead of the `oauth2_4/…` cookie |
 | `... already exists; pass -force` | `-login` would replace the stored token (checked before the OAuth token is spent) |
 | `token stored, but Play refused it` | verification after storing failed; the token is kept for a retry |
@@ -251,6 +269,7 @@ work around.
 ```
 main.go                 CLI: flags, URL/package/output validation, run loop
 auth.go                 OAuth → AAS token exchange, token storage and lookup
+browser.go              drives a browser through the Google sign-in for -login
 play.go                 Play client: checkin, auth, details, purchase, delivery
 device.go               the impersonated handset and its device configuration
 dfe.go                  Play capability blobs (from EFForg/rs-google-play, MIT)

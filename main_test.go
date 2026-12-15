@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/chromedp/cdproto/network"
 	"github.com/peskycipher/apk-dl/internal/gplay"
 	"google.golang.org/protobuf/proto"
 )
@@ -212,7 +213,9 @@ func newFakePlay(t *testing.T) *fakePlay {
 			f.exchanges++
 			f.mu.Unlock()
 			// AAS exchange: one-shot OAuth token in, long-lived AAS out.
-			if r.PostForm.Get("Token") != "oauth2_4/test" || r.PostForm.Get("Email") != "user@example.com" {
+			// Google identifies the account from the token; an empty Email is
+			// what -login sends when it has not been told one.
+			if r.PostForm.Get("Token") != "oauth2_4/test" {
 				fmt.Fprint(w, "Error=BadAuthentication\n")
 				return
 			}
@@ -576,14 +579,64 @@ func TestLoginRejectsBadOAuthToken(t *testing.T) {
 	}
 }
 
-func TestLoginNeedsOAuthToken(t *testing.T) {
-	env := map[string]string{"APKDL_EMAIL": "a@b.c", "APKDL_CONFIG": freshConfig(t)}
+// With no token supplied, -login must go to the browser rather than demand
+// anything from the user. A browser that cannot start is a clear failure.
+func TestLoginFallsBackToBrowser(t *testing.T) {
+	newFakePlay(t)
+	env := map[string]string{"APKDL_CONFIG": freshConfig(t), "BROWSER": "/nonexistent/chrome"}
 	var stderr bytes.Buffer
-	if code := run([]string{"-login"}, envOf(env), &stderr); code != exitUsage {
-		t.Fatalf("exit %d, want %d", code, exitUsage)
+	code := run([]string{"-login", "-browser", "/nonexistent/chrome", "-login-timeout", "5s"},
+		envOf(env), &stderr)
+	if code != exitError {
+		t.Fatalf("exit %d, want %d; stderr:\n%s", code, exitError, stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "APKDL_OAUTH_TOKEN") {
-		t.Errorf("usage error does not name the variable: %s", stderr.String())
+	if !strings.Contains(stderr.String(), "cannot start a browser") {
+		t.Errorf("browser failure not reported clearly: %s", stderr.String())
+	}
+}
+
+// The pasted-token path still works for headless machines.
+func TestLoginAcceptsPastedOAuthToken(t *testing.T) {
+	f := newFakePlay(t)
+	withFakePlay(t, f)
+	configFile := freshConfig(t)
+	env := map[string]string{"APKDL_OAUTH_TOKEN": "oauth2_4/test", "APKDL_CONFIG": configFile}
+	var stderr bytes.Buffer
+	if code := run([]string{"-login"}, envOf(env), &stderr); code != exitOK {
+		t.Fatalf("exit %d, want 0; stderr:\n%s", code, stderr.String())
+	}
+	if raw, _ := os.ReadFile(configFile); strings.TrimSpace(string(raw)) != "aas-token" {
+		t.Fatalf("stored %q", raw)
+	}
+	// The email came from Google's reply, not from the environment.
+	if em, _ := os.ReadFile(emailPath(configFile)); strings.TrimSpace(string(em)) != "user@example.com" {
+		t.Fatalf("account not taken from the auth reply: %q", em)
+	}
+}
+
+func TestFindOAuthToken(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cookies []*network.Cookie
+		want    string
+	}{
+		{"accounts.google.com", []*network.Cookie{
+			{Name: "SID", Value: "x", Domain: ".google.com"},
+			{Name: "oauth_token", Value: "oauth2_4/good", Domain: ".google.com"},
+		}, "oauth2_4/good"},
+		{"ignores other domains", []*network.Cookie{
+			{Name: "oauth_token", Value: "oauth2_4/wrong", Domain: ".example.com"},
+		}, ""},
+		{"ignores other shapes", []*network.Cookie{
+			{Name: "oauth_token", Value: "session-thing", Domain: ".google.com"},
+		}, ""},
+		{"nothing", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := findOAuthToken(tc.cookies); got != tc.want {
+				t.Fatalf("findOAuthToken = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -685,7 +738,7 @@ func TestLoginRejectsNonOAuthToken(t *testing.T) {
 		{"SIDCC=SYNTHETIC-NOT-A-REAL-COOKIE", "SIDCC is a Google account session cookie"},
 		{"__Secure-1PSIDCC=SYNTHETIC-NOT-A-REAL-COOKIE", "Google account session cookie"},
 		{"_ga=SYNTHETIC; SID=SYNTHETIC-NOT-A-REAL-SESSION", "Cookie header containing SID"},
-		{"ya29.a0AfH6SMA", "starts with oauth2_4/"},
+		{"ya29.a0AfH6SMA", "sign in with a browser instead"},
 	} {
 		env := map[string]string{
 			"APKDL_EMAIL": "user@example.com", "APKDL_OAUTH_TOKEN": tc.value, "APKDL_CONFIG": freshConfig(t),
