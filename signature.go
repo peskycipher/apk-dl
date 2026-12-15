@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -117,80 +118,104 @@ func verifierReason(out string, runErr error) string {
 }
 
 // parseApksignerOutput reads the signer blocks of `apksigner verify
-// --print-certs --verbose`, ignoring the Source Stamp signer, which is Google's
-// own stamp rather than the app publisher.
+// --print-certs --verbose`.
+//
+// Signers appear as "V2 Signer: certificate DN: …" or, with more than one,
+// "V2 Signer #1: certificate DN: …"; Google's Source Stamp signer is not the
+// publisher's certificate and is ignored.
 func parseApksignerOutput(out string) (*signatureReport, error) {
 	report := &signatureReport{}
-	byPrefix := map[string]*apkSigner{}
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
+	byLabel := map[string]*apkSigner{}
+
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "Source Stamp Signer") {
+			continue
+		}
+		label, rest, ok := splitSignerLine(line)
+		if !ok {
+			continue
+		}
+		signer := byLabel[label]
+		if signer == nil {
+			signer = &apkSigner{}
+			byLabel[label] = signer
+			report.signers = append(report.signers, *signer)
+		}
 		switch {
-		case strings.HasPrefix(line, "Verified using v"):
-			// "Verified using v3 scheme (APK Signature Scheme v3): true"
-			fields := strings.Fields(line)
-			if len(fields) < 5 || !strings.HasSuffix(line, ": true") {
-				continue
-			}
-			scheme := strings.TrimPrefix(fields[2], "v")
-			if signer := lastSigner(byPrefix); signer != nil {
-				signer.Schemes = append(signer.Schemes, scheme)
-			}
-		case strings.Contains(line, "Source Stamp Signer:"):
-			// Google's stamp, not the publisher's certificate.
-		case strings.HasSuffix(line, "Signer: certificate DN:") || strings.Contains(line, "Signer: certificate DN:"):
-			prefix := strings.SplitN(line, " Signer:", 2)[0]
-			subject := strings.TrimSpace(strings.SplitN(line, "certificate DN:", 2)[1])
-			byPrefix[prefix] = &apkSigner{Subject: subject}
-			report.signers = append(report.signers, *byPrefix[prefix])
-		case strings.Contains(line, "Signer: certificate SHA-256 digest:"):
-			prefix := strings.SplitN(line, " Signer:", 2)[0]
-			digest := strings.TrimSpace(strings.SplitN(line, "digest:", 2)[1])
-			if signer := byPrefix[prefix]; signer != nil {
-				signer.SHA256 = strings.ToLower(digest)
-				replaceSigner(report, signer)
-			}
-		case strings.Contains(line, "Signer: key algorithm:"):
-			prefix := strings.SplitN(line, " Signer:", 2)[0]
-			alg := strings.TrimSpace(strings.SplitN(line, "algorithm:", 2)[1])
-			if signer := byPrefix[prefix]; signer != nil {
-				signer.KeyAlg = alg
-				replaceSigner(report, signer)
-			}
+		case strings.HasPrefix(rest, "certificate DN:"):
+			signer.Subject = strings.TrimSpace(strings.TrimPrefix(rest, "certificate DN:"))
+		case strings.HasPrefix(rest, "certificate SHA-256 digest:"):
+			signer.SHA256 = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(rest, "certificate SHA-256 digest:")))
+		case strings.HasPrefix(rest, "key algorithm:"):
+			signer.KeyAlg = strings.TrimSpace(strings.TrimPrefix(rest, "key algorithm:"))
+		}
+		report.signers = report.signers[:0]
+		for _, key := range sortedKeys(byLabel) {
+			report.signers = append(report.signers, *byLabel[key])
 		}
 	}
+
+	// A signer that lacks either identity field proves nothing about who signed.
+	verified := report.signers[:0]
+	for _, s := range report.signers {
+		if s.SHA256 == "" || s.Subject == "" {
+			return nil, fmt.Errorf("apksigner described a signer without a certificate (%q / %q)", s.Subject, s.SHA256)
+		}
+		verified = append(verified, s)
+	}
+	report.signers = verified
 	if len(report.signers) == 0 {
 		return nil, errors.New("apksigner reported no signer certificates")
-	}
-	for _, s := range report.signers {
-		if s.SHA256 == "" {
-			return nil, fmt.Errorf("apksigner reported signer %q without a certificate digest", s.Subject)
-		}
 	}
 	return report, nil
 }
 
-func lastSigner(byPrefix map[string]*apkSigner) *apkSigner {
-	var last *apkSigner
-	for _, s := range byPrefix {
-		last = s
+// sortedKeys makes the signer order stable for tests and messages.
+func sortedKeys(m map[string]*apkSigner) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
-	return last
+	sort.Strings(keys)
+	return keys
 }
 
-// replaceSigner keeps the report's copy in step with the map's.
-func replaceSigner(report *signatureReport, updated *apkSigner) {
-	for i := range report.signers {
-		if report.signers[i].Subject == updated.Subject {
-			report.signers[i] = *updated
-			return
+// splitSignerLine recognises "<scheme> Signer[ #n]: <field>[: value]" and returns
+// the signer's label and the remaining field text.
+func splitSignerLine(line string) (label, rest string, ok bool) {
+	i := strings.Index(line, "Signer")
+	if i <= 0 {
+		return "", "", false
+	}
+	tail := line[i+len("Signer"):]
+	if strings.HasPrefix(tail, " #") {
+		// "Signer #2: …"
+		if j := strings.Index(tail, ": "); j >= 0 {
+			label = line[:i] + tail[:j]
+			return label, tail[j+2:], true
 		}
 	}
+	if strings.HasPrefix(tail, ": ") {
+		return line[:i] + "Signer", tail[2:], true
+	}
+	return "", "", false
+}
+
+// signerSetKey is the identity of a signer set: every certificate digest, sorted,
+// so two APKs signed by the same set compare equal regardless of order.
+func signerSetKey(report *signatureReport) string {
+	digests := make([]string, 0, len(report.signers))
+	for _, s := range report.signers {
+		digests = append(digests, strings.ToLower(s.SHA256))
+	}
+	sort.Strings(digests)
+	return strings.Join(digests, ",")
 }
 
 // checkSignature verifies one downloaded APK and compares its signer with the
-// publisher certificate Play reported for the app. Both must agree, or the file
-// is not the app the store promised.
-func checkSignature(ctx context.Context, path string, files []remoteFile, info *appInfo, stderr io.Writer) error {
+// publisher certificate Play reported for the app.
+func checkSignature(ctx context.Context, path string, files []remoteFile, info *appInfo, baseSet *string, stderr io.Writer) error {
 	report, err := verifyAPK(ctx, path)
 	if err != nil {
 		return err
@@ -199,28 +224,40 @@ func checkSignature(ctx context.Context, path string, files []remoteFile, info *
 	if len(files) == 1 && files[0].name != "" {
 		label = files[0].name
 	}
+
+	// Every file of one app must be signed by the same key set: a bundle that
+	// mixes signers does not install as one app.
+	set := signerSetKey(report)
+	if *baseSet == "" {
+		*baseSet = set
+	} else if *baseSet != set {
+		return fmt.Errorf("%s is signed by a different key set than the rest of the app; refusing a mixed-signer bundle", label)
+	}
+
 	names := make([]string, 0, len(report.signers))
 	for _, s := range report.signers {
 		names = append(names, s.Subject)
 	}
+	subjects := strings.Join(names, "; ")
+
 	if len(info.CertDigests) > 0 {
-		matched := false
+		// Every signer must be one Play named; a set containing a stranger is not
+		// the publisher's app, even if one member happens to match.
 		for _, s := range report.signers {
+			matched := false
 			for _, want := range info.CertDigests {
 				if strings.EqualFold(s.SHA256, want) {
 					matched = true
 				}
 			}
+			if !matched {
+				return fmt.Errorf("%s: signer %s is not a publisher certificate Play reported for %s; refusing to keep it",
+					label, s.Subject, info.Package)
+			}
 		}
-		if !matched {
-			return fmt.Errorf("%s: signer does not match the publisher Play reports for %s; refusing to keep it (apksigner: %s)",
-				label, info.Package, strings.Join(names, "; "))
-		}
-		fmt.Fprintf(stderr, "apk-dl: %s signature OK, signer matches Play: %s\n", label, strings.Join(names, "; "))
+		fmt.Fprintf(stderr, "apk-dl: %s signature OK, signer matches Play: %s\n", label, subjects)
 		return nil
 	}
-	// No publisher hashes to compare against: the signature is still proven, and
-	// the signer is reported so it can be checked by hand.
-	fmt.Fprintf(stderr, "apk-dl: %s signature OK (Play sent no publisher certificate to compare): %s\n", label, strings.Join(names, "; "))
+	fmt.Fprintf(stderr, "apk-dl: %s signature OK (Play sent no publisher certificate to compare): %s\n", label, subjects)
 	return nil
 }

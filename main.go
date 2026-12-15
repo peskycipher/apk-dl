@@ -165,8 +165,10 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	}
 	var verifier func(path string, files []remoteFile) error
 	if o.verify {
+		// One signer set for the whole app; every split must agree with the base.
+		var baseSet string
 		verifier = func(path string, files []remoteFile) error {
-			return checkSignature(ctx, path, files, info, stderr)
+			return checkSignature(ctx, path, files, info, &baseSet, stderr)
 		}
 	}
 	written, err := saveAPK(ctx, o.output, dl, c.http, stderr, verifier)
