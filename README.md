@@ -4,12 +4,17 @@ Download one Android APK straight from the Google Play Store, given the store
 URL.
 
 ```console
-$ apk-dl -o com.bitwarden.vault.apk 'https://play.google.com/store/apps/details?id=com.x8bit.bitwarden&pli=1'
-apk-dl:  10% 3.1 MiB/s
+$ apk-dl -o com.bitwarden.vault.apks 'https://play.google.com/store/apps/details?id=com.x8bit.bitwarden&pli=1'
+apk-dl:  10% 2.4 MiB/s
 ...
-apk-dl: 100% 4.2 MiB/s
-apk-dl: wrote com.bitwarden.vault.apk (Bitwarden Password Manager 2024.12.3, 27.4 MiB)
+apk-dl: 100% 2.6 MiB/s
+apk-dl: wrote com.bitwarden.vault.apks (Bitwarden Password Manager 2026.12.0, APKS archive of base + 3 splits, 50.7 MiB)
 ```
+
+Bitwarden ships as an Android App Bundle, so the output is `.apks` — a ZIP of the
+verified `base.apk` and its splits. Naming it `.apk` stops with a message that says
+so, since the base alone would install and then crash. An app that is not a bundle
+is written as an ordinary `.apk`.
 
 Quote the URL: without quotes the shell interprets `&`.
 
@@ -18,14 +23,16 @@ Quote the URL: without quotes the shell interprets `&`.
 1. Parses the package ID out of the URL (`id=...`), rejecting any host other
    than `play.google.com`, any path other than `/store/apps/details`, and any
    `id` that is not a valid Android package name.
-2. Validates the output path (`*.apk`, parent directory exists, target absent)
-   before touching the network.
+2. Validates the output path (`*.apk`, or `*.apks` for an app bundle; parent
+   directory exists; target absent) before touching the network.
 3. Signs in to Play with your account token, reads the app's current version,
    and requests that version's download from Google's delivery service.
-4. Streams the APK to a hidden temp file next to the destination, printing
-   progress on stderr, verifies it against the SHA-256/SHA-1 Google returned
-   plus the ZIP header, then hard-links it into place. Any failure deletes the
-   partial file; an existing destination is never overwritten.
+4. Streams every file the install needs to hidden temp files beside the
+   destination, printing progress on stderr, verifies each against the
+   SHA-256/SHA-1 Google returned plus its ZIP header, then publishes it
+   atomically. An app bundle's base and splits are packed into one `.apks`
+   archive first. Any failure deletes the partial files; an existing
+   destination is never overwritten.
 5. Exits `0` on success, `1` on a Play/network/filesystem failure, `2` on bad
    arguments, URL or output path.
 
@@ -147,20 +154,22 @@ apk-dl pretends to be a Pixel 9a running Android 15 (API 35) with an
 (21–40) changes the API level it claims, which changes what Play will serve —
 use `-sdk 21` to check whether a device on Android 5 could install the app.
 
-What you get is whatever **one** APK Google hands that device:
+The client identity decides as much as the device does. apk-dl presents Vending
+`45.8.21-31` (`vendingVersionCode` in `device.go`). That number must stay current:
+Play answers an outdated client with a details document that has no
+`versionCode`, then refuses purchase and delivery with `DF-DFERH-01` — which
+looks like a bad token but is not.
 
-- A single, self-contained APK that installs on any device the app supports
-  (all ABIs inside one file: the usual case for apps without Android App Bundles,
-  and what Play still produces for a client that does not request splits).
-- If Play answers with an **app bundle split set** (`base.apk` +
-  `split_config.arm64_v8a.apk` + `split_config.xxhdpi.apk` + …), apk-dl refuses
-  with `delivered as a split set (...)` and writes nothing: those pieces only
-  work together, and apk-dl will not hand you a base APK that installs and then
-  crashes on a missing native library. Use `bundletool` or APKEditor to merge
-  such a set into a universal APK.
+What you get:
 
-The claim above is a property of the *device profile*, not a guarantee: if Play
-returns splits the tool reports it and stops.
+- **A single, self-contained APK** written to `.apk`, for an app that is not an
+  Android App Bundle. All ABIs are inside the one file.
+- **An app-bundle split set** written to `.apks`, for a publisher that ships an
+  AAB: `base.apk` plus `split_config.*.apk`, each verified, packed into one ZIP
+  container. apk-dl does not merge or re-sign them — install with `bundletool`
+  or SAI. Naming the output `.apk` for such an app stops with a message saying
+  exactly that, because a lone base APK installs and then crashes on a missing
+  native library.
 
 Not downloaded and not supported: **paid or DRM'd apps** (refused before any
 download), **expansion files (`.obb`)**, **asset packs**, and **specific older
@@ -180,7 +189,7 @@ usage: apk-dl -o FILE.apk PLAY_URL
   -login       sign in to Google in a browser and store the resulting Play token
   -login-timeout duration
                with -login, how long to wait for the sign-in (default 5m0s)
-  -o string    write the APK to this file (required)
+  -o string    write the APK (or, for an app bundle, the .apks archive) to this file (required)
   -sdk int     device API level to present to Play (default 35)
   -t string    file containing the Play token (default $APKDL_TOKEN_FILE, else $APKDL_TOKEN)
   -v           log each Play request to stderr
@@ -189,13 +198,17 @@ usage: apk-dl -o FILE.apk PLAY_URL
 Sample invocation, the Bitwarden example from the request:
 
 ```console
-$ ./apk-dl -o com.bitwarden.vault.apk \
+$ ./apk-dl -o com.bitwarden.vault.apks \
     'https://play.google.com/store/apps/details?id=com.x8bit.bitwarden&pli=1'
-apk-dl:  10% 6.8 MiB/s
-apk-dl:  20% 7.4 MiB/s
+apk-dl:  10% 2.4 MiB/s
+apk-dl:  20% 2.5 MiB/s
 ...
-apk-dl: wrote com.bitwarden.vault.apk (Bitwarden Password Manager 2024.12.3, 27.4 MiB)
-$ unzip -l com.bitwarden.vault.apk | head -3
+apk-dl: wrote com.bitwarden.vault.apks (Bitwarden Password Manager 2026.12.0, APKS archive of base + 3 splits, 50.7 MiB)
+$ unzip -l com.bitwarden.vault.apks
+  base.apk
+  split_config.arm64_v8a.apk
+  split_config.en.apk
+  split_config.xxhdpi.apk
 ```
 
 Diagnosing a failure:
@@ -228,7 +241,7 @@ Common failures, all reported in one line on stderr:
 | `has not accepted the Google Play terms of service` | account never opened Play; apk-dl will not accept them for you |
 | `no such package on this account's storefront` | typo, removed app, or not published in the account's country |
 | `is a paid app` | apk-dl downloads free apps only |
-| `delivered as a split set (...)` | Play has no single APK for this device profile |
+| `is published as an Android App Bundle` | name the output `.apks` to get the whole split set |
 | `checksum mismatch` | the download did not match Google's hash; retry |
 | `DF-DFERH-01` | Play's catch-all. Most often a request-shape or capability-blob mismatch rather than a bad token; retry once, then refresh `dfe.go` from a current Play client |
 
@@ -278,7 +291,7 @@ browser.go              drives a browser through the Google sign-in for -login
 play.go                 Play client: checkin, auth, details, purchase, delivery
 device.go               the impersonated handset and its device configuration
 dfe.go                  Play capability blobs (from EFForg/rs-google-play, MIT)
-output.go               atomic download, progress, hash + ZIP verification
+output.go               atomic download, progress, hash + ZIP verification, .apks packing
 internal/gplay/apkdl.proto   the protocol subset, protobuf source of truth
 internal/gplay/apkdl.pb.go   generated bindings (committed)
 ```
