@@ -20,6 +20,25 @@ import (
 
 const testURL = "https://play.google.com/store/apps/details?id=com.x8bit.bitwarden&pli=1"
 
+// TestMain keeps every test away from the real ~/.config: without this, any
+// test that forgets APKDL_CONFIG would read or write the user's stored token.
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "apk-dl-home-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", home)
+	os.Setenv("XDG_CONFIG_HOME", "")
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
+}
+
+// envOf is a getenv stand-in over a fixed map; an unset key is empty.
+func envOf(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
 func TestPackageID(t *testing.T) {
 	for _, tc := range []struct {
 		name, url, want string
@@ -186,6 +205,15 @@ func newFakePlay(t *testing.T) *fakePlay {
 
 	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
+		if r.PostForm.Get("service") == "ac2dm" {
+			// AAS exchange: one-shot OAuth token in, long-lived AAS out.
+			if r.PostForm.Get("Token") != "oauth2_4/test" || r.PostForm.Get("Email") != "user@example.com" {
+				fmt.Fprint(w, "Error=BadAuthentication\n")
+				return
+			}
+			fmt.Fprint(w, "Token=aas-token\nEmail=user@example.com\n")
+			return
+		}
 		if f.badToken || r.PostForm.Get("Token") != "aas-token" {
 			fmt.Fprint(w, "Error=BadAuthentication\n")
 			return
@@ -313,8 +341,10 @@ func withFakePlay(t *testing.T, f *fakePlay) {
 	t.Cleanup(func() { checkinURL, authURL, fdfeBaseURL = oldCheckin, oldAuth, oldBase })
 }
 
-func testEnv(k string) string {
-	return map[string]string{"APKDL_EMAIL": "user@example.com", "APKDL_TOKEN": "aas-token"}[k]
+func testEnv(config string) func(string) string {
+	return envOf(map[string]string{
+		"APKDL_EMAIL": "user@example.com", "APKDL_TOKEN": "aas-token", "APKDL_CONFIG": config,
+	})
 }
 
 func TestRunDownloadsAPK(t *testing.T) {
@@ -323,7 +353,7 @@ func TestRunDownloadsAPK(t *testing.T) {
 
 	out := filepath.Join(t.TempDir(), "com.bitwarden.vault.apk")
 	var stderr bytes.Buffer
-	code := run([]string{"-o", out, testURL}, testEnv, &stderr)
+	code := run([]string{"-o", out, testURL}, testEnv(freshConfig(t)), &stderr)
 	if code != exitOK {
 		t.Fatalf("exit %d, want 0; stderr:\n%s", code, stderr.String())
 	}
@@ -353,10 +383,11 @@ func TestRunDownloadsAPK(t *testing.T) {
 
 func TestRunFailures(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		args     func(dir string) []string
-		setup    func(*fakePlay)
-		env      func(string) string
+		name  string
+		args  func(dir string) []string
+		setup func(*fakePlay)
+		// env overrides the default test account; nil means "signed in".
+		env      map[string]string
 		wantExit int
 		wantMsg  string
 	}{
@@ -364,7 +395,6 @@ func TestRunFailures(t *testing.T) {
 			name:     "bad credentials",
 			args:     func(dir string) []string { return []string{"-o", filepath.Join(dir, "a.apk"), testURL} },
 			setup:    func(f *fakePlay) { f.badToken = true },
-			env:      testEnv,
 			wantExit: exitError,
 			wantMsg:  "Google rejected the Play credentials",
 		},
@@ -372,7 +402,6 @@ func TestRunFailures(t *testing.T) {
 			name:     "split-only delivery",
 			args:     func(dir string) []string { return []string{"-o", filepath.Join(dir, "a.apk"), testURL} },
 			setup:    func(f *fakePlay) { f.split = true },
-			env:      testEnv,
 			wantExit: exitError,
 			wantMsg:  "delivered as a split set (config.arm64_v8a, config.xxhdpi)",
 		},
@@ -380,7 +409,6 @@ func TestRunFailures(t *testing.T) {
 			name:     "paid app",
 			args:     func(dir string) []string { return []string{"-o", filepath.Join(dir, "a.apk"), testURL} },
 			setup:    func(f *fakePlay) { f.paid = true },
-			env:      testEnv,
 			wantExit: exitError,
 			wantMsg:  "paid app",
 		},
@@ -392,14 +420,13 @@ func TestRunFailures(t *testing.T) {
 					d.Sha256 = proto.String(strings.Repeat("ab", 32))
 				}
 			},
-			env:      testEnv,
 			wantExit: exitError,
 			wantMsg:  "checksum mismatch",
 		},
 		{
 			name:     "missing credentials",
 			args:     func(dir string) []string { return []string{"-o", filepath.Join(dir, "a.apk"), testURL} },
-			env:      func(string) string { return "" },
+			env:      map[string]string{"APKDL_EMAIL": "", "APKDL_TOKEN": ""},
 			wantExit: exitUsage,
 			wantMsg:  "APKDL_TOKEN",
 		},
@@ -408,21 +435,18 @@ func TestRunFailures(t *testing.T) {
 			args: func(dir string) []string {
 				return []string{"-o", filepath.Join(dir, "a.apk"), "https://example.com/store/apps/details?id=com.a.b"}
 			},
-			env:      testEnv,
 			wantExit: exitUsage,
 			wantMsg:  "host must be play.google.com",
 		},
 		{
 			name:     "not an apk name",
 			args:     func(dir string) []string { return []string{"-o", filepath.Join(dir, "a.zip"), testURL} },
-			env:      testEnv,
 			wantExit: exitUsage,
 			wantMsg:  "must end in .apk",
 		},
 		{
 			name:     "missing output flag",
 			args:     func(dir string) []string { return []string{testURL} },
-			env:      testEnv,
 			wantExit: exitUsage,
 			wantMsg:  "-o",
 		},
@@ -435,7 +459,13 @@ func TestRunFailures(t *testing.T) {
 			}
 			dir := t.TempDir()
 			var stderr bytes.Buffer
-			code := run(tc.args(dir), tc.env, &stderr)
+			env := map[string]string{
+				"APKDL_EMAIL": "user@example.com", "APKDL_TOKEN": "aas-token", "APKDL_CONFIG": freshConfig(t),
+			}
+			for k, v := range tc.env {
+				env[k] = v
+			}
+			code := run(tc.args(dir), envOf(env), &stderr)
 			if code != tc.wantExit {
 				t.Fatalf("exit %d, want %d; stderr:\n%s", code, tc.wantExit, stderr.String())
 			}
@@ -462,7 +492,7 @@ func TestRunRefusesExistingFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stderr bytes.Buffer
-	if code := run([]string{"-o", out, testURL}, testEnv, &stderr); code != exitUsage {
+	if code := run([]string{"-o", out, testURL}, testEnv(freshConfig(t)), &stderr); code != exitUsage {
 		t.Fatalf("exit %d, want %d; stderr:\n%s", code, exitUsage, stderr.String())
 	}
 	got, _ := os.ReadFile(out)
@@ -471,5 +501,118 @@ func TestRunRefusesExistingFile(t *testing.T) {
 	}
 	if f.downloaded {
 		t.Error("refused a download but still contacted the download host")
+	}
+}
+
+// freshConfig returns a token path under a per-test directory.
+func freshConfig(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "cfg", "token")
+}
+
+func TestLoginStoresToken(t *testing.T) {
+	f := newFakePlay(t)
+	withFakePlay(t, f)
+	configFile := freshConfig(t)
+	dir := filepath.Dir(configFile)
+
+	env := map[string]string{"APKDL_EMAIL": "user@example.com", "APKDL_OAUTH_TOKEN": "oauth2_4/test", "APKDL_CONFIG": configFile}
+	var stderr bytes.Buffer
+	if code := run([]string{"-login"}, func(k string) string { return env[k] }, &stderr); code != exitOK {
+		t.Fatalf("exit %d, want 0; stderr:\n%s", code, stderr.String())
+	}
+	token, err := os.ReadFile(configFile)
+	if err != nil {
+		t.Fatalf("token not stored: %v", err)
+	}
+	if strings.TrimSpace(string(token)) != "aas-token" {
+		t.Fatalf("stored %q, want the AAS token", token)
+	}
+	info, err := os.Stat(configFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("token mode %o, want 600", perm)
+	}
+	if email, _ := os.ReadFile(filepath.Join(dir, "email")); strings.TrimSpace(string(email)) != "user@example.com" {
+		t.Fatalf("email not stored beside the token: %q", email)
+	}
+
+	// Without -force the stored token is not silently replaced.
+	stderr.Reset()
+	if code := run([]string{"-login"}, func(k string) string { return env[k] }, &stderr); code != exitError {
+		t.Fatalf("second -login exit %d, want %d; stderr:\n%s", code, exitError, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "-force") {
+		t.Errorf("refusal does not mention -force: %s", stderr.String())
+	}
+}
+
+func TestLoginRejectsBadOAuthToken(t *testing.T) {
+	f := newFakePlay(t)
+	withFakePlay(t, f)
+	tokenPath := freshConfig(t)
+	env := map[string]string{"APKDL_EMAIL": "user@example.com", "APKDL_OAUTH_TOKEN": "oauth2_4/wrong", "APKDL_CONFIG": tokenPath}
+	var stderr bytes.Buffer
+	if code := run([]string{"-login"}, func(k string) string { return env[k] }, &stderr); code != exitError {
+		t.Fatalf("exit %d, want %d; stderr:\n%s", code, exitError, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "single-use") {
+		t.Errorf("error does not explain the one-shot token: %s", stderr.String())
+	}
+	if _, err := os.Stat(tokenPath); err == nil {
+		t.Fatal("a rejected token was stored")
+	}
+}
+
+func TestLoginNeedsOAuthToken(t *testing.T) {
+	env := map[string]string{"APKDL_EMAIL": "a@b.c", "APKDL_CONFIG": freshConfig(t)}
+	var stderr bytes.Buffer
+	if code := run([]string{"-login"}, envOf(env), &stderr); code != exitUsage {
+		t.Fatalf("exit %d, want %d", code, exitUsage)
+	}
+	if !strings.Contains(stderr.String(), "APKDL_OAUTH_TOKEN") {
+		t.Errorf("usage error does not name the variable: %s", stderr.String())
+	}
+}
+
+func TestStoredTokenIsUsedWithoutEnv(t *testing.T) {
+	f := newFakePlay(t)
+	withFakePlay(t, f)
+	configFile := freshConfig(t)
+	if err := storeSecret(configFile, "aas-token", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeSecret(emailPath(configFile), "user@example.com", false); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "a.apk")
+	var stderr bytes.Buffer
+	if code := run([]string{"-o", out, testURL}, envOf(map[string]string{"APKDL_CONFIG": configFile}), &stderr); code != exitOK {
+		t.Fatalf("exit %d, want 0 with only stored credentials; stderr:\n%s", code, stderr.String())
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("no APK written from stored credentials: %v", err)
+	}
+}
+
+func TestStoreSecretForceAndMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "token")
+	if err := storeSecret(path, "one", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := storeSecret(path, "two", false); err == nil {
+		t.Fatal("storeSecret replaced a secret without force")
+	}
+	if err := storeSecret(path, "two", true); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || strings.TrimSpace(string(raw)) != "two" {
+		t.Fatalf("forced store = %q, %v", raw, err)
+	}
+	if info, _ := os.Stat(filepath.Dir(path)); info.Mode().Perm() != 0o700 {
+		t.Fatalf("config dir mode %o, want 700", info.Mode().Perm())
 	}
 }

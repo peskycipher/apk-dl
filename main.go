@@ -2,10 +2,12 @@
 //
 //	apk-dl -o com.bitwarden.vault.apk 'https://play.google.com/store/apps/details?id=com.x8bit.bitwarden&pli=1'
 //
-// Play serves apps only to an authenticated Play client. apk-dl needs a Google
-// account email and a Play token in APKDL_EMAIL and APKDL_TOKEN (or
-// APKDL_TOKEN_FILE). See README.md for how to obtain the token, and for the
-// terms-of-service constraints that apply to using it.
+// Play serves apps only to an authenticated Play client. Run `apk-dl -login`
+// once with a one-shot Play OAuth token to store the account's long-lived AAS
+// token; downloads then need no credentials in the environment. Tokens are
+// also read from APKDL_EMAIL and APKDL_TOKEN (or APKDL_TOKEN_FILE). See
+// README.md for how to obtain an OAuth token, and for the terms-of-service
+// constraints that apply to using one.
 package main
 
 import (
@@ -45,6 +47,8 @@ type options struct {
 	authToken bool
 	verbose   bool
 	sdk       int
+	login     bool
+	force     bool
 }
 
 func parseFlags(args []string, stderr io.Writer) (*options, error) {
@@ -55,6 +59,8 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 	fs.StringVar(&o.email, "e", "", "Google account email (default $APKDL_EMAIL)")
 	fs.StringVar(&o.tokenFile, "t", "", "file containing the Play token (default $APKDL_TOKEN_FILE, else $APKDL_TOKEN)")
 	fs.BoolVar(&o.authToken, "auth", false, "treat the token as a short-lived AUTH token instead of an AAS token")
+	fs.BoolVar(&o.login, "login", false, "exchange a one-shot Play OAuth token for a stored AAS token and exit")
+	fs.BoolVar(&o.force, "force", false, "with -login, replace an already stored token")
 	fs.BoolVar(&o.verbose, "v", false, "log each Play request to stderr")
 	fs.IntVar(&o.sdk, "sdk", 35, "device API level to present to Play")
 	fs.Usage = func() {
@@ -69,6 +75,18 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 			return nil, errHelp
 		}
 		return nil, err
+	}
+	if o.login {
+		if fs.NArg() != 0 {
+			return nil, fmt.Errorf("-login takes no arguments, got %d", fs.NArg())
+		}
+		if o.output != "" {
+			return nil, errors.New("-login does not download anything; drop -o")
+		}
+		if o.sdk < 21 || o.sdk > 40 {
+			return nil, fmt.Errorf("-sdk %d is outside the supported range 21-40", o.sdk)
+		}
+		return o, nil
 	}
 	if fs.NArg() != 1 {
 		fs.Usage()
@@ -93,6 +111,9 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "apk-dl:", err)
 		return exitUsage
+	}
+	if o.login {
+		return login(o, getenv, stderr)
 	}
 	pkg, err := packageID(o.appURL)
 	if err != nil {
@@ -148,6 +169,57 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	return exitOK
 }
 
+// login runs the -login mode: exchange a one-shot OAuth token for the account's
+// long-lived AAS token, prove it works, and store it.
+func login(o *options, getenv func(string) string, stderr io.Writer) int {
+	email := firstNonEmpty(o.email, getenv("APKDL_EMAIL"))
+	oauth := strings.TrimSpace(getenv("APKDL_OAUTH_TOKEN"))
+	if oauth == "" {
+		fmt.Fprintln(stderr, `apk-dl: -login needs a one-shot Play OAuth token in APKDL_OAUTH_TOKEN
+  get one: sign in at https://accounts.google.com/EmbeddedSetup with devtools open, then copy
+  the oauth_token cookie (oauth2_4/...) from the last accounts.google.com request`)
+		return exitUsage
+	}
+	if email == "" {
+		fmt.Fprintln(stderr, "apk-dl: -login needs the account email in APKDL_EMAIL (or -e)")
+		return exitUsage
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	c := newClient(nil)
+	if o.verbose {
+		c.verbose = func(format string, args ...any) {
+			fmt.Fprintf(stderr, "apk-dl: "+format+"\n", args...)
+		}
+	}
+	c.device = defaultDevice(o.sdk)
+
+	token, err := c.requestAAS(ctx, email, oauth)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	// Prove the token before saving it: a stored token Play refuses is worse
+	// than the error you got at login time.
+	if err := c.login(ctx, creds{email: email, token: token}); err != nil {
+		return fail(stderr, err)
+	}
+	path, err := configPath(getenv)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if err := storeSecret(path, token, o.force); err != nil {
+		return fail(stderr, err)
+	}
+	if err := storeSecret(emailPath(path), email, true); err != nil {
+		return fail(stderr, err)
+	}
+	fmt.Fprintf(stderr, "apk-dl: stored a Play token for %s in %s\n", email, path)
+	fmt.Fprintf(stderr, "apk-dl: downloads now need no credentials in the environment\n")
+	return exitOK
+}
+
 func fail(stderr io.Writer, err error) int {
 	if errors.Is(err, context.Canceled) {
 		fmt.Fprintln(stderr, "apk-dl: interrupted; no APK was written")
@@ -164,6 +236,8 @@ func explain(err error) string {
 			"\n  fix: retry with a fresh AAS token; if it persists, refresh dfe.go from a current Play client (see README)"
 	}
 	switch {
+	case errors.Is(err, errOAuth):
+		return err.Error() + "\n  fix: open https://accounts.google.com/EmbeddedSetup, sign in, and copy a new oauth_token cookie"
 	case errors.Is(err, errAuth):
 		return err.Error() + "\n  fix: supply a fresh AAS token for that account in APKDL_TOKEN, or set -auth for an AUTH token"
 	case errors.Is(err, context.DeadlineExceeded):
@@ -251,6 +325,15 @@ func validateOutput(path string) error {
 // command line, so it stays out of the shell history and process list.
 func credentials(o *options, getenv func(string) string) (creds, error) {
 	email := firstNonEmpty(o.email, getenv("APKDL_EMAIL"))
+	if email == "" {
+		// -login also stores the email beside the token, so a later run with no
+		// environment at all still knows whose token it is using.
+		if path, err := configPath(getenv); err == nil {
+			if raw, err := os.ReadFile(emailPath(path)); err == nil {
+				email = strings.TrimSpace(string(raw))
+			}
+		}
+	}
 	token := getenv("APKDL_TOKEN")
 	if o.tokenFile != "" {
 		raw, err := os.ReadFile(o.tokenFile)
@@ -264,11 +347,17 @@ func credentials(o *options, getenv func(string) string) (creds, error) {
 			return creds{}, fmt.Errorf("cannot read token file %q: %w", f, err)
 		}
 		token = string(raw)
+	} else if path, err := configPath(getenv); err == nil {
+		// The token -login stored is the normal source after the first run.
+		if raw, err := os.ReadFile(path); err == nil {
+			token = string(raw)
+		}
 	}
 	token = strings.TrimSpace(token)
 	if email == "" || token == "" {
-		return creds{}, errors.New(`Play requires a signed-in account: set APKDL_EMAIL and APKDL_TOKEN (or APKDL_TOKEN_FILE)
-  an AAS token is a long-lived Play token for that account; see README.md "Credentials"`)
+		return creds{}, errors.New(`Play requires a signed-in account.
+  fix: run 'apk-dl -login' once to store this account's token, or set APKDL_EMAIL and APKDL_TOKEN (APKDL_TOKEN_FILE)
+  see README.md "Credentials"`)
 	}
 	return creds{email: email, token: token, isAUTH: o.authToken}, nil
 }

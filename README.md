@@ -63,8 +63,8 @@ like a Play client: with a Google account email plus a Play token. Nothing works
 anonymously.
 
 The token is a bearer credential for your Google account. It is read only from
-the environment or a file, never from a command-line flag, so it stays out of
-your shell history and out of `ps`.
+the environment or from `-login`'s stored file, never from a command-line flag,
+so it stays out of your shell history and out of `ps`.
 
 Two kinds are accepted:
 
@@ -73,28 +73,49 @@ Two kinds are accepted:
 | **AAS token** (default) | `aas_et/...` | exchanged once per run for a short-lived Play AUTH token |
 | **AUTH token** (`-auth`) | `ya29....` | used as-is; expires in about an hour |
 
-To obtain an AAS token for an account you control: sign in at
-<https://accounts.google.com/EmbeddedSetup> with browser devtools open, and copy
-the `oauth_token` cookie (`oauth2_4/...`) from the last `accounts.google.com`
-request. That one-shot token is what a tool like
-[`apkeep`](https://github.com/EFForg/apkeep) (`apkeep -e you@gmail.com --oauth-token 'oauth2_4/…'`)
-exchanges for the long-lived AAS token it prints. apk-dl does not automate that
-exchange: it takes the AAS token, and `-auth` exists for token dispensers that
-hand out AUTH tokens directly.
+### Getting the token: `apk-dl -login`
 
-Supply them:
+apk-dl obtains and stores the long-lived AAS token itself, from the single-use
+OAuth token Google issues once per sign-in:
 
 ```console
 $ export APKDL_EMAIL='you@gmail.com'
-$ export APKDL_TOKEN='aas_et/…'          # or: APKDL_TOKEN_FILE=$HOME/.config/apk-dl/token
-$ chmod 600 "$HOME/.config/apk-dl/token"
+$ export APKDL_OAUTH_TOKEN='oauth2_4/…'
+$ apk-dl -login
+apk-dl: auth: exchanging the OAuth token for an AAS token
+apk-dl: stored a Play token for you@gmail.com in /home/you/.config/apk-dl/token
+apk-dl: downloads now need no credentials in the environment
 ```
 
-Flags: `-e EMAIL` overrides `APKDL_EMAIL`; `-t FILE` overrides the token file.
+Getting `APKDL_OAUTH_TOKEN`: open
+<https://accounts.google.com/EmbeddedSetup> with browser devtools on the
+Network tab, sign in, accept the terms if prompted, then take the `oauth_token`
+cookie (`oauth2_4/…`) from the last `accounts.google.com` request. It is
+**single-use** — Google spends it the moment `-login` exchanges it, so a failed
+attempt needs a fresh one.
+
+`-login` verifies the new token against Play before saving it, writes the token
+and the email `0600` in a `0700` directory (atomically), and refuses to replace
+an existing token without `-force`. Location: `$APKDL_CONFIG`, else
+`$XDG_CONFIG_HOME/apk-dl/token`, else `~/.config/apk-dl/token`; the email sits
+beside it as `email`.
+
+Afterwards every download authenticates from that stored file — no environment
+variables at all:
+
+```console
+$ apk-dl -o com.bitwarden.vault.apk 'https://play.google.com/store/apps/details?id=com.x8bit.bitwarden&pli=1'
+```
+
+Precedence: `-e`/`-t` flags, then `APKDL_EMAIL`/`APKDL_TOKEN`/`APKDL_TOKEN_FILE`,
+then the stored token and email. `-auth` marks the supplied token as a
+short-lived AUTH token (`ya29.…`, as handed out by token dispensers) instead of
+an AAS token.
 
 The first request of every run registers a throwaway device identity with Google
 (a "checkin"), then uploads that device's configuration — Play needs it to decide
-which app version your device may receive. Nothing is cached on disk.
+which app version your device may receive. Nothing but the token and email is
+written to disk, and only by `-login`.
 
 ## Supported Android versions and architectures
 
@@ -126,9 +147,12 @@ version codes** (Play serves the current one for that device).
 
 ```
 usage: apk-dl -o FILE.apk PLAY_URL
+       apk-dl -login
 
   -auth        treat the token as a short-lived AUTH token instead of an AAS token
   -e string    Google account email (default $APKDL_EMAIL)
+  -force       with -login, replace an already stored token
+  -login       exchange a one-shot Play OAuth token for a stored AAS token and exit
   -o string    write the APK to this file (required)
   -sdk int     device API level to present to Play (default 35)
   -t string    file containing the Play token (default $APKDL_TOKEN_FILE, else $APKDL_TOKEN)
@@ -138,8 +162,6 @@ usage: apk-dl -o FILE.apk PLAY_URL
 Sample invocation, the Bitwarden example from the request:
 
 ```console
-$ export APKDL_EMAIL='you@gmail.com'
-$ export APKDL_TOKEN_FILE="$HOME/.config/apk-dl/token"
 $ ./apk-dl -o com.bitwarden.vault.apk \
     'https://play.google.com/store/apps/details?id=com.x8bit.bitwarden&pli=1'
 apk-dl:  10% 6.8 MiB/s
@@ -167,7 +189,9 @@ Common failures, all reported in one line on stderr:
 
 | Message | Cause |
 |---|---|
-| `Play requires a signed-in account` | no `APKDL_EMAIL`/`APKDL_TOKEN` |
+| `Play requires a signed-in account` | no stored token and no `APKDL_*` credentials |
+| `the OAuth token is single-use` | `-login` was given a token that was already spent |
+| `... already exists; pass -force` | `-login` would replace the stored token |
 | `Google rejected the Play credentials` | stale/invalid token, or wrong account |
 | `has not accepted the Google Play terms of service` | account never opened Play; apk-dl will not accept them for you |
 | `no such package on this account's storefront` | typo, removed app, or not published in the account's country |
@@ -213,6 +237,7 @@ work around.
 
 ```
 main.go                 CLI: flags, URL/package/output validation, run loop
+auth.go                 OAuth → AAS token exchange, token storage and lookup
 play.go                 Play client: checkin, auth, details, purchase, delivery
 device.go               the impersonated handset and its device configuration
 dfe.go                  Play capability blobs (from EFForg/rs-google-play, MIT)
