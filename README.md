@@ -172,7 +172,8 @@ What you get:
   (bundletool itself expects its own `toc.pb`, which this archive does not carry).
   Naming the output `.apk` for such an app stops with a message saying exactly
   that, because a lone base APK installs and then crashes on a missing native
-  library.
+  library. Likewise `.apks` for a non-bundle app is refused: that would be a
+  plain APK under a misleading name. Both refusals happen before any download.
 
 Not downloaded and not supported: **paid or DRM'd apps** (refused before any
 download), **expansion files (`.obb`)**, **asset packs**, and **specific older
@@ -245,6 +246,8 @@ Common failures, all reported in one line on stderr:
 | `no such package on this account's storefront` | typo, removed app, or not published in the account's country |
 | `is a paid app` | apk-dl downloads free apps only |
 | `is published as an Android App Bundle` | name the output `.apks` to get the whole split set |
+| `is a single APK, not an app bundle` | `.apks` requested for a non-bundle app; use `.apk` |
+| `Play returned no version to request` | the client identity is stale; bump `vendingVersionCode` |
 | `checksum mismatch` | the download did not match Google's hash; retry |
 | `DF-DFERH-01` | Play's catch-all. Most often a request-shape or capability-blob mismatch rather than a bad token; retry once, then refresh `dfe.go` from a current Play client |
 

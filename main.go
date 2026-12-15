@@ -161,11 +161,21 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
-	if len(dl.splits) > 0 && !strings.EqualFold(filepath.Ext(o.output), ".apks") {
-		return fail(stderr, fmt.Errorf(
-			"%s is published as an Android App Bundle: Play serves base + %d splits (%s), which only install together\n"+
-				"  fix: name the output with .apks, e.g. -o %s.apks — add the splits to bundletool or SAI to install",
-			pkg, len(dl.splits), splitNames(dl.splits), strings.TrimSuffix(o.output, filepath.Ext(o.output))))
+	// The extension must match what will actually be written: a split set is a
+	// several-file ZIP, and calling it .apk would hand the user a file no
+	// installer treats as one.
+	stem := strings.TrimSuffix(o.output, filepath.Ext(o.output))
+	switch {
+	case len(dl.splits) > 0 && !strings.EqualFold(filepath.Ext(o.output), ".apks"):
+		fmt.Fprintf(stderr, "%s is published as an Android App Bundle: Play serves base + %d splits (%s), which only install together\n"+
+			"  fix: name the output with .apks, e.g. -o %s.apks — then 'adb install-multiple base.apk split_config.*.apk' or SAI installs it\n",
+			pkg, len(dl.splits), splitNames(dl.splits), stem)
+		return exitUsage
+	case len(dl.splits) == 0 && strings.EqualFold(filepath.Ext(o.output), ".apks"):
+		fmt.Fprintf(stderr, "%s is a single APK, not an app bundle, so .apks would be a plain APK under the wrong name\n"+
+			"  fix: -o %s.apk\n",
+			pkg, stem)
+		return exitUsage
 	}
 	written, err := saveAPK(ctx, o.output, dl, c.http, stderr)
 	if err != nil {
@@ -177,8 +187,12 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 		version = fmt.Sprint(info.VersionCode)
 	}
 	kind := "APK"
-	if len(dl.splits) > 0 {
-		kind = fmt.Sprintf("APKS archive of base + %d splits", len(dl.splits))
+	if n := len(dl.splits); n > 0 {
+		plural := "s"
+		if n == 1 {
+			plural = ""
+		}
+		kind = fmt.Sprintf("APKS archive of base + %d split%s", n, plural)
 	}
 	fmt.Fprintf(stderr, "apk-dl: wrote %s (%s %s, %s, %s)\n", o.output, orFallback(info.Title, pkg), version, kind, humanBytes(written))
 	return exitOK

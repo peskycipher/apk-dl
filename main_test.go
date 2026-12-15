@@ -168,7 +168,9 @@ type fakePlay struct {
 	split      bool // serve an app-bundle style split set instead of one APK
 	tocFail    bool // reject the post-login toc call
 	noEmail    bool // AAS reply omits the account, as Google sometimes does
-	exchanges  int  // how many times the single-use OAuth token was spent
+	noVersion  bool // details omits versionCode, as an outdated client sees it
+	purchases  int
+	exchanges  int // how many times the single-use OAuth token was spent
 	mu         sync.Mutex
 	downloaded bool
 	purchased  bool
@@ -276,7 +278,7 @@ func newFakePlay(t *testing.T) *fakePlay {
 				Details: &gplay.DocumentDetails{AppDetails: &gplay.AppDetails{
 					PackageName:      proto.String("com.x8bit.bitwarden"),
 					DeveloperName:    proto.String("Bitwarden"),
-					VersionCode:      proto.Int32(20241234),
+					VersionCode:      versionCode(f.noVersion),
 					VersionString:    proto.String("2024.12.3"),
 					InstallationSize: proto.Int64(int64(len(f.apk))),
 				}},
@@ -329,6 +331,9 @@ func newFakePlay(t *testing.T) *fakePlay {
 	})
 
 	mux.HandleFunc("/fdfe/purchase", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.purchases++
+		f.mu.Unlock()
 		// Read the body now: the server closes it once the handler returns.
 		r.ParseForm()
 		f.mu.Lock()
@@ -353,6 +358,14 @@ func newFakePlay(t *testing.T) *fakePlay {
 	})
 	t.Cleanup(f.Close)
 	return f
+}
+
+// versionCode returns nil when the fake should omit the field entirely.
+func versionCode(omit bool) *int32 {
+	if omit {
+		return nil
+	}
+	return proto.Int32(20241234)
 }
 
 func readAll(r *http.Request) ([]byte, error) {
@@ -863,5 +876,64 @@ func TestSplitDeliveryPackagesAPKS(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "wrote "+out) {
 		t.Errorf("no summary line: %s", stderr.String())
+	}
+}
+
+// A single APK must not be written under .apks: that would be an ordinary APK
+// mislabelled as an app-bundle archive.
+func TestSingleAPKRefusesAPKSExtension(t *testing.T) {
+	f := newFakePlay(t)
+	withFakePlay(t, f)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "single.apks")
+	var stderr bytes.Buffer
+	if code := run([]string{"-o", out, testURL}, testEnv(freshConfig(t)), &stderr); code != exitUsage {
+		t.Fatalf("exit %d, want %d; stderr:\n%s", code, exitUsage, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "-o "+strings.TrimSuffix(out, ".apks")+".apk") {
+		t.Errorf("message does not offer the .apk name: %s", stderr.String())
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("refused run left files: %v", entries)
+	}
+	if f.downloaded {
+		t.Error("refused run still downloaded")
+	}
+}
+
+// A split delivery must not be written under .apk.
+func TestSplitDeliveryRefusesAPKExtension(t *testing.T) {
+	f := newFakePlay(t)
+	f.split = true
+	withFakePlay(t, f)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "bundle.apk")
+	var stderr bytes.Buffer
+	if code := run([]string{"-o", out, testURL}, testEnv(freshConfig(t)), &stderr); code != exitUsage {
+		t.Fatalf("exit %d, want %d; stderr:\n%s", code, exitUsage, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "fix: name the output with .apks") {
+		t.Errorf("message does not ask for .apks: %s", stderr.String())
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("refused run left files: %v", entries)
+	}
+}
+
+// A zero version code must be refused, not sent to Play.
+func TestZeroVersionCodeIsRefused(t *testing.T) {
+	f := newFakePlay(t)
+	f.noVersion = true
+	withFakePlay(t, f)
+	out := filepath.Join(t.TempDir(), "a.apk")
+	var stderr bytes.Buffer
+	if code := run([]string{"-o", out, testURL}, testEnv(freshConfig(t)), &stderr); code != exitError {
+		t.Fatalf("exit %d, want %d; stderr:\n%s", code, exitError, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "no version to request") {
+		t.Errorf("error does not name the cause: %s", stderr.String())
+	}
+	if f.purchases != 0 {
+		t.Errorf("acquired %d times with no version", f.purchases)
 	}
 }

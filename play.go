@@ -363,14 +363,16 @@ func (c *client) details(ctx context.Context, packageName string) (*appInfo, err
 // acquireDelivery resolves a version code to a download URL and Google's
 // hashes. A free app must be "acquired" once before Play releases a URL.
 func (c *client) acquireDelivery(ctx context.Context, packageName string, versionCode int32) (*delivery, error) {
+	// A zero version means details did not describe the app: asking for it would
+	// only produce Play's catch-all error. It is a client-identity problem, and
+	// saying so beats guessing.
+	if versionCode <= 0 {
+		return nil, fmt.Errorf("%s: Play returned no version to request; the client identity is out of date (bump vendingVersionCode in device.go)", packageName)
+	}
 	query := url.Values{
 		"ot":  {"1"},
 		"doc": {packageName},
-	}
-	// Play serves the current version when no vc is given. That is the normal
-	// path, because details often omits versionCode for an un-acquired app.
-	if versionCode > 0 {
-		query.Set("vc", strconv.Itoa(int(versionCode)))
+		"vc":  {strconv.Itoa(int(versionCode))},
 	}
 	wrapper, err := c.fdfeAt(ctx, deliveryBaseURL, http.MethodGet, "delivery", query, nil, "")
 	var data *gplay.AndroidAppDeliveryData
@@ -433,12 +435,13 @@ func (c *client) acquireDelivery(ctx context.Context, packageName string, versio
 func (c *client) purchase(ctx context.Context, packageName string, versionCode int32) (*gplay.AndroidAppDeliveryData, error) {
 	// Play reads the purchase parameters from the form body, not the query
 	// string; sending them in the URL is answered with DF-DFERH-01.
+	if versionCode <= 0 {
+		return nil, fmt.Errorf("%s: refusing to acquire without a version code", packageName)
+	}
 	form := url.Values{
 		"ot":  {"1"},
 		"doc": {packageName},
-	}
-	if versionCode > 0 {
-		form.Set("vc", strconv.Itoa(int(versionCode)))
+		"vc":  {strconv.Itoa(int(versionCode))},
 	}
 	wrapper, err := c.fdfe(ctx, http.MethodPost, "purchase", nil, []byte(form.Encode()), "application/x-www-form-urlencoded; charset=UTF-8")
 	if err != nil {
