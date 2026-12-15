@@ -230,12 +230,16 @@ Common failures, all reported in one line on stderr:
 | `is a paid app` | apk-dl downloads free apps only |
 | `delivered as a split set (...)` | Play has no single APK for this device profile |
 | `checksum mismatch` | the download did not match Google's hash; retry |
-| `DF-DFERH-01` | Play's catch-all: stale session/headers. Retry with a fresh token; if it lasts, refresh `dfe.go` from a current Play client |
+| `DF-DFERH-01` | Play's catch-all. Most often a request-shape or capability-blob mismatch rather than a bad token; retry once, then refresh `dfe.go` from a current Play client |
 
 `DF-DFERH-01` is the failure mode to expect when Google rotates its client
-protocol: the `X-DFE-Encoded-Targets`/`X-DFE-Phenotype` blobs in `dfe.go` are
-copied from `EFForg/rs-google-play` and Aurora OSS. Replace them from a current
-client when Play starts refusing every request with good credentials.
+protocol. It covers both request-shape drift (which endpoint, query vs form
+body) and the client-identity blobs: `X-DFE-Encoded-Targets`/`X-DFE-Phenotype` in
+`dfe.go` are copied from `EFForg/rs-google-play` and Aurora OSS, and the Play
+request shapes follow the same clients — `purchase` takes its parameters in a
+form body, and `delivery` is requested from `play-fe.googleapis.com`. Replace
+those from a current client when Play starts refusing every request with good
+credentials.
 
 ## Legal and terms-of-service constraints
 

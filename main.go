@@ -292,8 +292,9 @@ func fail(stderr io.Writer, err error) int {
 // explain appends the action a user needs for the failure they can fix.
 func explain(err error) string {
 	if strings.Contains(err.Error(), "DF-DFERH-01") {
-		return err.Error() + "\n  note: DF-DFERH-01 is Play's catch-all for a stale session or stale client headers." +
-			"\n  fix: retry with a fresh AAS token; if it persists, refresh dfe.go from a current Play client (see README)"
+		return err.Error() + "\n  note: DF-DFERH-01 is Play's catch-all; it most often means this client's request shape" +
+			"\n  or captured capability blobs are out of date, not that the token is wrong." +
+			"\n  fix: try again once; if it persists, check the Play request shape and refresh dfe.go (see README)"
 	}
 	switch {
 	case errors.Is(err, errOAuth):

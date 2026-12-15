@@ -22,9 +22,12 @@ import (
 // Base URLs are variables only so tests can point them at a fake Play
 // service; production always talks to Google.
 var (
-	checkinURL  = "https://android.clients.google.com/checkin"
-	authURL     = "https://android.clients.google.com/auth"
-	fdfeBaseURL = "https://android.clients.google.com/fdfe/"
+	checkinURL = "https://android.clients.google.com/checkin"
+	authURL    = "https://android.clients.google.com/auth"
+	// fdfeBaseURL serves checkin-adjacent calls; delivery is served by the
+	// frontend host, which is where every working client asks for it.
+	fdfeBaseURL     = "https://android.clients.google.com/fdfe/"
+	deliveryBaseURL = "https://play-fe.googleapis.com/fdfe/"
 )
 
 const (
@@ -358,17 +361,30 @@ func (c *client) acquireDelivery(ctx context.Context, packageName string, versio
 		"doc": {packageName},
 		"vc":  {strconv.Itoa(int(versionCode))},
 	}
-	wrapper, err := c.fdfe(ctx, http.MethodGet, "delivery", query, nil, "")
+	wrapper, err := c.fdfeAt(ctx, deliveryBaseURL, http.MethodGet, "delivery", query, nil, "")
 	var data *gplay.AndroidAppDeliveryData
 	if err == nil {
 		data = wrapper.GetPayload().GetDeliveryResponse().GetAppDeliveryData()
-	} else if _, isPlay := err.(*playError); !isPlay {
-		return nil, err
+	}
+	var deliveryErr error
+	if err != nil {
+		// Play answers "not acquired yet" as an error on a free app that has
+		// never been bought. Acquire, then retry; keep the reason for the
+		// failure message in case acquiring does not fix it.
+		var perr *playError
+		if !errors.As(err, &perr) {
+			return nil, err
+		}
+		deliveryErr = err
+		c.logf("delivery: %s", perr.message)
 	}
 	if data.GetDownloadUrl() == "" {
-		c.logf("delivery: app not acquired yet, acquiring %s@%d", packageName, versionCode)
+		c.logf("delivery: acquiring %s@%d", packageName, versionCode)
 		data, err = c.purchase(ctx, packageName, versionCode)
 		if err != nil {
+			if deliveryErr != nil {
+				return nil, fmt.Errorf("%w (delivery said: %s)", err, deliveryErrorText(deliveryErr))
+			}
 			return nil, err
 		}
 	}
@@ -402,12 +418,14 @@ func (c *client) acquireDelivery(ctx context.Context, packageName string, versio
 }
 
 func (c *client) purchase(ctx context.Context, packageName string, versionCode int32) (*gplay.AndroidAppDeliveryData, error) {
-	query := url.Values{
+	// Play reads the purchase parameters from the form body, not the query
+	// string; sending them in the URL is answered with DF-DFERH-01.
+	form := url.Values{
 		"ot":  {"1"},
 		"doc": {packageName},
 		"vc":  {strconv.Itoa(int(versionCode))},
 	}
-	wrapper, err := c.fdfe(ctx, http.MethodPost, "purchase", query, []byte{}, "")
+	wrapper, err := c.fdfe(ctx, http.MethodPost, "purchase", nil, []byte(form.Encode()), "application/x-www-form-urlencoded; charset=UTF-8")
 	if err != nil {
 		return nil, err
 	}
@@ -416,8 +434,8 @@ func (c *client) purchase(ctx context.Context, packageName string, versionCode i
 		return data, nil
 	}
 	if tok := buy.GetEncodedDeliveryToken(); tok != "" {
-		query.Set("dtok", tok)
-		wrapper, err := c.fdfe(ctx, http.MethodGet, "delivery", query, nil, "")
+		form.Set("dtok", tok)
+		wrapper, err := c.fdfeAt(ctx, deliveryBaseURL, http.MethodGet, "delivery", form, nil, "")
 		if err != nil {
 			return nil, err
 		}
@@ -433,11 +451,16 @@ func (c *client) purchase(ctx context.Context, packageName string, versionCode i
 }
 
 func (c *client) fdfe(ctx context.Context, method, endpoint string, query url.Values, body []byte, contentType string) (*gplay.ResponseWrapper, error) {
+	return c.fdfeAt(ctx, fdfeBaseURL, method, endpoint, query, body, contentType)
+}
+
+// fdfeAt performs one fdfe call against a given frontend base URL.
+func (c *client) fdfeAt(ctx context.Context, base, method, endpoint string, query url.Values, body []byte, contentType string) (*gplay.ResponseWrapper, error) {
 	var r io.Reader
 	if body != nil {
 		r = bytes.NewReader(body)
 	}
-	target := fdfeBaseURL + endpoint
+	target := base + endpoint
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
@@ -472,6 +495,11 @@ func (c *client) fdfe(ctx context.Context, method, endpoint string, query url.Va
 	case http.StatusNotFound:
 		return nil, fmt.Errorf("%s: no such package on this account's storefront; check the package ID, or the app may not be published in this account's country", endpoint)
 	default:
+		// Play reports its own error inside a protobuf envelope even on 4xx;
+		// surface that text instead of the raw bytes.
+		if msg := wrapperMessage(raw); msg != "" {
+			return nil, &httpError{endpoint, res.StatusCode, msg}
+		}
 		return nil, &httpError{endpoint, res.StatusCode, string(raw)}
 	}
 	var wrapper gplay.ResponseWrapper
@@ -512,6 +540,16 @@ func normalizeHash(s string, want int) []byte {
 		}
 	}
 	return nil
+}
+
+// deliveryErrorText keeps a nested delivery reason readable inside a bigger
+// error message.
+func deliveryErrorText(err error) string {
+	var perr *playError
+	if errors.As(err, &perr) {
+		return perr.message
+	}
+	return err.Error()
 }
 
 func firstNonEmpty(values ...string) string {

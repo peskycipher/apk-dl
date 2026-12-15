@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -169,7 +170,11 @@ type fakePlay struct {
 	mu         sync.Mutex
 	downloaded bool
 	purchased  bool
-	gotCookie  string
+	purchase   struct {
+		query, contentType string
+		form               url.Values
+	}
+	gotCookie string
 }
 
 func newFakePlay(t *testing.T) *fakePlay {
@@ -321,6 +326,13 @@ func newFakePlay(t *testing.T) *fakePlay {
 	})
 
 	mux.HandleFunc("/fdfe/purchase", func(w http.ResponseWriter, r *http.Request) {
+		// Read the body now: the server closes it once the handler returns.
+		r.ParseForm()
+		f.mu.Lock()
+		f.purchase.query = r.URL.RawQuery
+		f.purchase.contentType = r.Header.Get("Content-Type")
+		f.purchase.form = r.PostForm
+		f.mu.Unlock()
 		writeWrapper(w, &gplay.ResponseWrapper{Payload: &gplay.Payload{
 			BuyResponse: &gplay.BuyResponse{EncodedDeliveryToken: proto.String("delivery-token")},
 		}})
@@ -351,11 +363,14 @@ func readAll(r *http.Request) ([]byte, error) {
 
 // withFakePlay points the client at a fake Play service for one test.
 func withFakePlay(t *testing.T, f *fakePlay) {
-	oldCheckin, oldAuth, oldBase := checkinURL, authURL, fdfeBaseURL
+	oldCheckin, oldAuth, oldBase, oldDelivery := checkinURL, authURL, fdfeBaseURL, deliveryBaseURL
 	checkinURL = f.URL + "/checkin"
 	authURL = f.URL + "/auth"
 	fdfeBaseURL = f.URL + "/fdfe/"
-	t.Cleanup(func() { checkinURL, authURL, fdfeBaseURL = oldCheckin, oldAuth, oldBase })
+	deliveryBaseURL = f.URL + "/fdfe/"
+	t.Cleanup(func() {
+		checkinURL, authURL, fdfeBaseURL, deliveryBaseURL = oldCheckin, oldAuth, oldBase, oldDelivery
+	})
 }
 
 func testEnv(config string) func(string) string {
@@ -383,6 +398,17 @@ func TestRunDownloadsAPK(t *testing.T) {
 	}
 	if !f.purchased {
 		t.Error("free app was not acquired before delivery, though Play handed out no URL first")
+	}
+	// Play reads purchase parameters from the form body; a query string there
+	// is answered with DF-DFERH-01.
+	if q := f.purchase.query; q != "" {
+		t.Errorf("purchase sent parameters in the query string: %q", q)
+	}
+	if !strings.HasPrefix(f.purchase.contentType, "application/x-www-form-urlencoded") {
+		t.Errorf("purchase Content-Type = %q, want a form body", f.purchase.contentType)
+	}
+	if f.purchase.form.Get("doc") != "com.x8bit.bitwarden" || f.purchase.form.Get("vc") == "" {
+		t.Errorf("purchase form body = %v, want doc and vc", f.purchase.form)
 	}
 	if f.gotCookie != "da-cookie" {
 		t.Errorf("download did not carry the delivery auth cookie, got %q", f.gotCookie)
