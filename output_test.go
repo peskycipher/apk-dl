@@ -53,7 +53,7 @@ func TestSaveAPKVerifiesAndPublishes(t *testing.T) {
 		base: remoteFile{
 			size: int64(len(body)), sha256: sum[:], sha1: s1[:], url: srv.URL,
 		},
-	}, srv.Client(), &progress)
+	}, srv.Client(), &progress, nil)
 	if err != nil {
 		t.Fatalf("saveAPK: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestSaveAPKFailureCases(t *testing.T) {
 			tc.base.url = srv.URL
 			dir := t.TempDir()
 			dst := filepath.Join(dir, "out.apk")
-			_, err := saveAPK(context.Background(), dst, &delivery{packageName: "p", base: tc.base}, srv.Client(), &bytes.Buffer{})
+			_, err := saveAPK(context.Background(), dst, &delivery{packageName: "p", base: tc.base}, srv.Client(), &bytes.Buffer{}, nil)
 			if err == nil || !strings.Contains(err.Error(), tc.wantMsg) {
 				t.Fatalf("saveAPK error = %v, want one mentioning %q", err, tc.wantMsg)
 			}
@@ -145,7 +145,7 @@ func TestSaveAPKHonoursCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	dst := filepath.Join(t.TempDir(), "out.apk")
-	_, err := saveAPK(ctx, dst, &delivery{base: remoteFile{size: int64(len(body)), url: srv.URL}}, srv.Client(), &bytes.Buffer{})
+	_, err := saveAPK(ctx, dst, &delivery{base: remoteFile{size: int64(len(body)), url: srv.URL}}, srv.Client(), &bytes.Buffer{}, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("saveAPK error = %v, want context.Canceled", err)
 	}
@@ -164,7 +164,7 @@ func TestSaveAPKDoesNotOverwrite(t *testing.T) {
 	}
 	// saveAPK's caller validates first, but publishing must not clobber a file
 	// created by someone else mid-download either.
-	_, err := saveAPK(context.Background(), dst, &delivery{base: remoteFile{size: int64(len(body)), sha256: sum[:], url: srv.URL}}, srv.Client(), &bytes.Buffer{})
+	_, err := saveAPK(context.Background(), dst, &delivery{base: remoteFile{size: int64(len(body)), sha256: sum[:], url: srv.URL}}, srv.Client(), &bytes.Buffer{}, nil)
 	if err == nil {
 		t.Fatal("saveAPK overwrote an existing file")
 	}

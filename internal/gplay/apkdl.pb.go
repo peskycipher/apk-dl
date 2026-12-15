@@ -421,6 +421,8 @@ type AppDetails struct {
 	InstallationSize *int64                 `protobuf:"varint,9,opt,name=installationSize" json:"installationSize,omitempty"`
 	PackageName      *string                `protobuf:"bytes,14,opt,name=packageName" json:"packageName,omitempty"`
 	SplitId          []string               `protobuf:"bytes,25,rep,name=splitId" json:"splitId,omitempty"`
+	CertificateHash  []string               `protobuf:"bytes,19,rep,name=certificateHash" json:"certificateHash,omitempty"`
+	CertificateSet   []*CertificateSet      `protobuf:"bytes,22,rep,name=certificateSet" json:"certificateSet,omitempty"`
 	TargetSdkVersion *int32                 `protobuf:"varint,32,opt,name=targetSdkVersion" json:"targetSdkVersion,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -498,11 +500,77 @@ func (x *AppDetails) GetSplitId() []string {
 	return nil
 }
 
+func (x *AppDetails) GetCertificateHash() []string {
+	if x != nil {
+		return x.CertificateHash
+	}
+	return nil
+}
+
+func (x *AppDetails) GetCertificateSet() []*CertificateSet {
+	if x != nil {
+		return x.CertificateSet
+	}
+	return nil
+}
+
 func (x *AppDetails) GetTargetSdkVersion() int32 {
 	if x != nil && x.TargetSdkVersion != nil {
 		return *x.TargetSdkVersion
 	}
 	return 0
+}
+
+type CertificateSet struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	CertificateHash []string               `protobuf:"bytes,1,rep,name=certificateHash" json:"certificateHash,omitempty"`
+	Sha256          []string               `protobuf:"bytes,2,rep,name=sha256" json:"sha256,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *CertificateSet) Reset() {
+	*x = CertificateSet{}
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CertificateSet) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CertificateSet) ProtoMessage() {}
+
+func (x *CertificateSet) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CertificateSet.ProtoReflect.Descriptor instead.
+func (*CertificateSet) Descriptor() ([]byte, []int) {
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *CertificateSet) GetCertificateHash() []string {
+	if x != nil {
+		return x.CertificateHash
+	}
+	return nil
+}
+
+func (x *CertificateSet) GetSha256() []string {
+	if x != nil {
+		return x.Sha256
+	}
+	return nil
 }
 
 type Offer struct {
@@ -521,7 +589,7 @@ const (
 
 func (x *Offer) Reset() {
 	*x = Offer{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[8]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -533,7 +601,7 @@ func (x *Offer) String() string {
 func (*Offer) ProtoMessage() {}
 
 func (x *Offer) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[8]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -546,7 +614,7 @@ func (x *Offer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Offer.ProtoReflect.Descriptor instead.
 func (*Offer) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{8}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Offer) GetMicros() int64 {
@@ -585,7 +653,7 @@ const (
 
 func (x *DeliveryResponse) Reset() {
 	*x = DeliveryResponse{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[9]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -597,7 +665,7 @@ func (x *DeliveryResponse) String() string {
 func (*DeliveryResponse) ProtoMessage() {}
 
 func (x *DeliveryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[9]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -610,7 +678,7 @@ func (x *DeliveryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeliveryResponse.ProtoReflect.Descriptor instead.
 func (*DeliveryResponse) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{9}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *DeliveryResponse) GetStatus() int32 {
@@ -642,7 +710,7 @@ type AndroidAppDeliveryData struct {
 
 func (x *AndroidAppDeliveryData) Reset() {
 	*x = AndroidAppDeliveryData{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[10]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -654,7 +722,7 @@ func (x *AndroidAppDeliveryData) String() string {
 func (*AndroidAppDeliveryData) ProtoMessage() {}
 
 func (x *AndroidAppDeliveryData) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[10]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -667,7 +735,7 @@ func (x *AndroidAppDeliveryData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndroidAppDeliveryData.ProtoReflect.Descriptor instead.
 func (*AndroidAppDeliveryData) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{10}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *AndroidAppDeliveryData) GetDownloadSize() int64 {
@@ -732,7 +800,7 @@ type SplitDeliveryData struct {
 
 func (x *SplitDeliveryData) Reset() {
 	*x = SplitDeliveryData{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[11]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -744,7 +812,7 @@ func (x *SplitDeliveryData) String() string {
 func (*SplitDeliveryData) ProtoMessage() {}
 
 func (x *SplitDeliveryData) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[11]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -757,7 +825,7 @@ func (x *SplitDeliveryData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SplitDeliveryData.ProtoReflect.Descriptor instead.
 func (*SplitDeliveryData) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{11}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SplitDeliveryData) GetName() string {
@@ -808,7 +876,7 @@ type AppFileMetadata struct {
 
 func (x *AppFileMetadata) Reset() {
 	*x = AppFileMetadata{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[12]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -820,7 +888,7 @@ func (x *AppFileMetadata) String() string {
 func (*AppFileMetadata) ProtoMessage() {}
 
 func (x *AppFileMetadata) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[12]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -833,7 +901,7 @@ func (x *AppFileMetadata) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppFileMetadata.ProtoReflect.Descriptor instead.
 func (*AppFileMetadata) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{12}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *AppFileMetadata) GetFileType() int32 {
@@ -881,7 +949,7 @@ type HttpCookie struct {
 
 func (x *HttpCookie) Reset() {
 	*x = HttpCookie{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[13]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -893,7 +961,7 @@ func (x *HttpCookie) String() string {
 func (*HttpCookie) ProtoMessage() {}
 
 func (x *HttpCookie) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[13]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -906,7 +974,7 @@ func (x *HttpCookie) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HttpCookie.ProtoReflect.Descriptor instead.
 func (*HttpCookie) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{13}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *HttpCookie) GetName() string {
@@ -933,7 +1001,7 @@ type BuyResponse struct {
 
 func (x *BuyResponse) Reset() {
 	*x = BuyResponse{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[14]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -945,7 +1013,7 @@ func (x *BuyResponse) String() string {
 func (*BuyResponse) ProtoMessage() {}
 
 func (x *BuyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[14]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -958,7 +1026,7 @@ func (x *BuyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuyResponse.ProtoReflect.Descriptor instead.
 func (*BuyResponse) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{14}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *BuyResponse) GetPurchaseStatusResponse() *PurchaseStatusResponse {
@@ -986,7 +1054,7 @@ type PurchaseStatusResponse struct {
 
 func (x *PurchaseStatusResponse) Reset() {
 	*x = PurchaseStatusResponse{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[15]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -998,7 +1066,7 @@ func (x *PurchaseStatusResponse) String() string {
 func (*PurchaseStatusResponse) ProtoMessage() {}
 
 func (x *PurchaseStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[15]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1011,7 +1079,7 @@ func (x *PurchaseStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurchaseStatusResponse.ProtoReflect.Descriptor instead.
 func (*PurchaseStatusResponse) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{15}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PurchaseStatusResponse) GetStatus() int32 {
@@ -1051,7 +1119,7 @@ type AndroidCheckinRequest struct {
 
 func (x *AndroidCheckinRequest) Reset() {
 	*x = AndroidCheckinRequest{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[16]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1063,7 +1131,7 @@ func (x *AndroidCheckinRequest) String() string {
 func (*AndroidCheckinRequest) ProtoMessage() {}
 
 func (x *AndroidCheckinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[16]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1076,7 +1144,7 @@ func (x *AndroidCheckinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndroidCheckinRequest.ProtoReflect.Descriptor instead.
 func (*AndroidCheckinRequest) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{16}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *AndroidCheckinRequest) GetId() int64 {
@@ -1149,7 +1217,7 @@ type AndroidCheckinProto struct {
 
 func (x *AndroidCheckinProto) Reset() {
 	*x = AndroidCheckinProto{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[17]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1161,7 +1229,7 @@ func (x *AndroidCheckinProto) String() string {
 func (*AndroidCheckinProto) ProtoMessage() {}
 
 func (x *AndroidCheckinProto) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[17]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1174,7 +1242,7 @@ func (x *AndroidCheckinProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndroidCheckinProto.ProtoReflect.Descriptor instead.
 func (*AndroidCheckinProto) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{17}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *AndroidCheckinProto) GetBuild() *AndroidBuildProto {
@@ -1241,7 +1309,7 @@ type AndroidBuildProto struct {
 
 func (x *AndroidBuildProto) Reset() {
 	*x = AndroidBuildProto{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[18]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1253,7 +1321,7 @@ func (x *AndroidBuildProto) String() string {
 func (*AndroidBuildProto) ProtoMessage() {}
 
 func (x *AndroidBuildProto) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[18]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1266,7 +1334,7 @@ func (x *AndroidBuildProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndroidBuildProto.ProtoReflect.Descriptor instead.
 func (*AndroidBuildProto) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{18}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *AndroidBuildProto) GetId() string {
@@ -1381,7 +1449,7 @@ type AndroidCheckinResponse struct {
 
 func (x *AndroidCheckinResponse) Reset() {
 	*x = AndroidCheckinResponse{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[19]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1393,7 +1461,7 @@ func (x *AndroidCheckinResponse) String() string {
 func (*AndroidCheckinResponse) ProtoMessage() {}
 
 func (x *AndroidCheckinResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[19]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1406,7 +1474,7 @@ func (x *AndroidCheckinResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AndroidCheckinResponse.ProtoReflect.Descriptor instead.
 func (*AndroidCheckinResponse) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{19}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *AndroidCheckinResponse) GetStatsOk() bool {
@@ -1489,7 +1557,7 @@ const (
 
 func (x *DeviceConfigurationProto) Reset() {
 	*x = DeviceConfigurationProto{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[20]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1501,7 +1569,7 @@ func (x *DeviceConfigurationProto) String() string {
 func (*DeviceConfigurationProto) ProtoMessage() {}
 
 func (x *DeviceConfigurationProto) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[20]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1514,7 +1582,7 @@ func (x *DeviceConfigurationProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceConfigurationProto.ProtoReflect.Descriptor instead.
 func (*DeviceConfigurationProto) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{20}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *DeviceConfigurationProto) GetTouchScreen() int32 {
@@ -1681,7 +1749,7 @@ type DeviceFeature struct {
 
 func (x *DeviceFeature) Reset() {
 	*x = DeviceFeature{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[21]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1693,7 +1761,7 @@ func (x *DeviceFeature) String() string {
 func (*DeviceFeature) ProtoMessage() {}
 
 func (x *DeviceFeature) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[21]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1706,7 +1774,7 @@ func (x *DeviceFeature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceFeature.ProtoReflect.Descriptor instead.
 func (*DeviceFeature) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{21}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *DeviceFeature) GetName() string {
@@ -1733,7 +1801,7 @@ type UploadDeviceConfigRequest struct {
 
 func (x *UploadDeviceConfigRequest) Reset() {
 	*x = UploadDeviceConfigRequest{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[22]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1745,7 +1813,7 @@ func (x *UploadDeviceConfigRequest) String() string {
 func (*UploadDeviceConfigRequest) ProtoMessage() {}
 
 func (x *UploadDeviceConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[22]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1758,7 +1826,7 @@ func (x *UploadDeviceConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadDeviceConfigRequest.ProtoReflect.Descriptor instead.
 func (*UploadDeviceConfigRequest) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{22}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *UploadDeviceConfigRequest) GetDeviceConfiguration() *DeviceConfigurationProto {
@@ -1784,7 +1852,7 @@ type UploadDeviceConfigResponse struct {
 
 func (x *UploadDeviceConfigResponse) Reset() {
 	*x = UploadDeviceConfigResponse{}
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[23]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1796,7 +1864,7 @@ func (x *UploadDeviceConfigResponse) String() string {
 func (*UploadDeviceConfigResponse) ProtoMessage() {}
 
 func (x *UploadDeviceConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_gplay_apkdl_proto_msgTypes[23]
+	mi := &file_internal_gplay_apkdl_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1809,7 +1877,7 @@ func (x *UploadDeviceConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadDeviceConfigResponse.ProtoReflect.Descriptor instead.
 func (*UploadDeviceConfigResponse) Descriptor() ([]byte, []int) {
-	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{23}
+	return file_internal_gplay_apkdl_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *UploadDeviceConfigResponse) GetUploadDeviceConfigToken() string {
@@ -1851,7 +1919,7 @@ const file_internal_gplay_apkdl_proto_rawDesc = "" +
 	"\x0fDocumentDetails\x121\n" +
 	"\n" +
 	"appDetails\x18\x01 \x01(\v2\x11.gplay.AppDetailsR\n" +
-	"appDetails\"\x8e\x02\n" +
+	"appDetails\"\xf7\x02\n" +
 	"\n" +
 	"AppDetails\x12$\n" +
 	"\rdeveloperName\x18\x01 \x01(\tR\rdeveloperName\x12 \n" +
@@ -1859,8 +1927,13 @@ const file_internal_gplay_apkdl_proto_rawDesc = "" +
 	"\rversionString\x18\x04 \x01(\tR\rversionString\x12*\n" +
 	"\x10installationSize\x18\t \x01(\x03R\x10installationSize\x12 \n" +
 	"\vpackageName\x18\x0e \x01(\tR\vpackageName\x12\x18\n" +
-	"\asplitId\x18\x19 \x03(\tR\asplitId\x12*\n" +
-	"\x10targetSdkVersion\x18  \x01(\x05R\x10targetSdkVersion\"d\n" +
+	"\asplitId\x18\x19 \x03(\tR\asplitId\x12(\n" +
+	"\x0fcertificateHash\x18\x13 \x03(\tR\x0fcertificateHash\x12=\n" +
+	"\x0ecertificateSet\x18\x16 \x03(\v2\x15.gplay.CertificateSetR\x0ecertificateSet\x12*\n" +
+	"\x10targetSdkVersion\x18  \x01(\x05R\x10targetSdkVersion\"R\n" +
+	"\x0eCertificateSet\x12(\n" +
+	"\x0fcertificateHash\x18\x01 \x03(\tR\x0fcertificateHash\x12\x16\n" +
+	"\x06sha256\x18\x02 \x03(\tR\x06sha256\"d\n" +
 	"\x05Offer\x12\x16\n" +
 	"\x06micros\x18\x01 \x01(\x03R\x06micros\x12\"\n" +
 	"\fcurrencyCode\x18\x02 \x01(\tR\fcurrencyCode\x12\x1f\n" +
@@ -1992,7 +2065,7 @@ func file_internal_gplay_apkdl_proto_rawDescGZIP() []byte {
 	return file_internal_gplay_apkdl_proto_rawDescData
 }
 
-var file_internal_gplay_apkdl_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_internal_gplay_apkdl_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_internal_gplay_apkdl_proto_goTypes = []any{
 	(*ResponseWrapper)(nil),            // 0: gplay.ResponseWrapper
 	(*Payload)(nil),                    // 1: gplay.Payload
@@ -2002,51 +2075,53 @@ var file_internal_gplay_apkdl_proto_goTypes = []any{
 	(*Item)(nil),                       // 5: gplay.Item
 	(*DocumentDetails)(nil),            // 6: gplay.DocumentDetails
 	(*AppDetails)(nil),                 // 7: gplay.AppDetails
-	(*Offer)(nil),                      // 8: gplay.Offer
-	(*DeliveryResponse)(nil),           // 9: gplay.DeliveryResponse
-	(*AndroidAppDeliveryData)(nil),     // 10: gplay.AndroidAppDeliveryData
-	(*SplitDeliveryData)(nil),          // 11: gplay.SplitDeliveryData
-	(*AppFileMetadata)(nil),            // 12: gplay.AppFileMetadata
-	(*HttpCookie)(nil),                 // 13: gplay.HttpCookie
-	(*BuyResponse)(nil),                // 14: gplay.BuyResponse
-	(*PurchaseStatusResponse)(nil),     // 15: gplay.PurchaseStatusResponse
-	(*AndroidCheckinRequest)(nil),      // 16: gplay.AndroidCheckinRequest
-	(*AndroidCheckinProto)(nil),        // 17: gplay.AndroidCheckinProto
-	(*AndroidBuildProto)(nil),          // 18: gplay.AndroidBuildProto
-	(*AndroidCheckinResponse)(nil),     // 19: gplay.AndroidCheckinResponse
-	(*DeviceConfigurationProto)(nil),   // 20: gplay.DeviceConfigurationProto
-	(*DeviceFeature)(nil),              // 21: gplay.DeviceFeature
-	(*UploadDeviceConfigRequest)(nil),  // 22: gplay.UploadDeviceConfigRequest
-	(*UploadDeviceConfigResponse)(nil), // 23: gplay.UploadDeviceConfigResponse
+	(*CertificateSet)(nil),             // 8: gplay.CertificateSet
+	(*Offer)(nil),                      // 9: gplay.Offer
+	(*DeliveryResponse)(nil),           // 10: gplay.DeliveryResponse
+	(*AndroidAppDeliveryData)(nil),     // 11: gplay.AndroidAppDeliveryData
+	(*SplitDeliveryData)(nil),          // 12: gplay.SplitDeliveryData
+	(*AppFileMetadata)(nil),            // 13: gplay.AppFileMetadata
+	(*HttpCookie)(nil),                 // 14: gplay.HttpCookie
+	(*BuyResponse)(nil),                // 15: gplay.BuyResponse
+	(*PurchaseStatusResponse)(nil),     // 16: gplay.PurchaseStatusResponse
+	(*AndroidCheckinRequest)(nil),      // 17: gplay.AndroidCheckinRequest
+	(*AndroidCheckinProto)(nil),        // 18: gplay.AndroidCheckinProto
+	(*AndroidBuildProto)(nil),          // 19: gplay.AndroidBuildProto
+	(*AndroidCheckinResponse)(nil),     // 20: gplay.AndroidCheckinResponse
+	(*DeviceConfigurationProto)(nil),   // 21: gplay.DeviceConfigurationProto
+	(*DeviceFeature)(nil),              // 22: gplay.DeviceFeature
+	(*UploadDeviceConfigRequest)(nil),  // 23: gplay.UploadDeviceConfigRequest
+	(*UploadDeviceConfigResponse)(nil), // 24: gplay.UploadDeviceConfigResponse
 }
 var file_internal_gplay_apkdl_proto_depIdxs = []int32{
 	1,  // 0: gplay.ResponseWrapper.payload:type_name -> gplay.Payload
 	3,  // 1: gplay.ResponseWrapper.commands:type_name -> gplay.ServerCommands
 	4,  // 2: gplay.Payload.detailsResponse:type_name -> gplay.DetailsResponse
-	14, // 3: gplay.Payload.buyResponse:type_name -> gplay.BuyResponse
-	9,  // 4: gplay.Payload.deliveryResponse:type_name -> gplay.DeliveryResponse
-	23, // 5: gplay.Payload.uploadDeviceConfigResponse:type_name -> gplay.UploadDeviceConfigResponse
+	15, // 3: gplay.Payload.buyResponse:type_name -> gplay.BuyResponse
+	10, // 4: gplay.Payload.deliveryResponse:type_name -> gplay.DeliveryResponse
+	24, // 5: gplay.Payload.uploadDeviceConfigResponse:type_name -> gplay.UploadDeviceConfigResponse
 	2,  // 6: gplay.Payload.tocResponse:type_name -> gplay.TocResponse
 	5,  // 7: gplay.DetailsResponse.item:type_name -> gplay.Item
-	8,  // 8: gplay.Item.offer:type_name -> gplay.Offer
+	9,  // 8: gplay.Item.offer:type_name -> gplay.Offer
 	6,  // 9: gplay.Item.details:type_name -> gplay.DocumentDetails
 	7,  // 10: gplay.DocumentDetails.appDetails:type_name -> gplay.AppDetails
-	10, // 11: gplay.DeliveryResponse.appDeliveryData:type_name -> gplay.AndroidAppDeliveryData
-	12, // 12: gplay.AndroidAppDeliveryData.additionalFile:type_name -> gplay.AppFileMetadata
-	13, // 13: gplay.AndroidAppDeliveryData.downloadAuthCookie:type_name -> gplay.HttpCookie
-	11, // 14: gplay.AndroidAppDeliveryData.splitDeliveryData:type_name -> gplay.SplitDeliveryData
-	15, // 15: gplay.BuyResponse.purchaseStatusResponse:type_name -> gplay.PurchaseStatusResponse
-	10, // 16: gplay.PurchaseStatusResponse.appDeliveryData:type_name -> gplay.AndroidAppDeliveryData
-	17, // 17: gplay.AndroidCheckinRequest.checkin:type_name -> gplay.AndroidCheckinProto
-	20, // 18: gplay.AndroidCheckinRequest.deviceConfiguration:type_name -> gplay.DeviceConfigurationProto
-	18, // 19: gplay.AndroidCheckinProto.build:type_name -> gplay.AndroidBuildProto
-	21, // 20: gplay.DeviceConfigurationProto.deviceFeature:type_name -> gplay.DeviceFeature
-	20, // 21: gplay.UploadDeviceConfigRequest.deviceConfiguration:type_name -> gplay.DeviceConfigurationProto
-	22, // [22:22] is the sub-list for method output_type
-	22, // [22:22] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	8,  // 11: gplay.AppDetails.certificateSet:type_name -> gplay.CertificateSet
+	11, // 12: gplay.DeliveryResponse.appDeliveryData:type_name -> gplay.AndroidAppDeliveryData
+	13, // 13: gplay.AndroidAppDeliveryData.additionalFile:type_name -> gplay.AppFileMetadata
+	14, // 14: gplay.AndroidAppDeliveryData.downloadAuthCookie:type_name -> gplay.HttpCookie
+	12, // 15: gplay.AndroidAppDeliveryData.splitDeliveryData:type_name -> gplay.SplitDeliveryData
+	16, // 16: gplay.BuyResponse.purchaseStatusResponse:type_name -> gplay.PurchaseStatusResponse
+	11, // 17: gplay.PurchaseStatusResponse.appDeliveryData:type_name -> gplay.AndroidAppDeliveryData
+	18, // 18: gplay.AndroidCheckinRequest.checkin:type_name -> gplay.AndroidCheckinProto
+	21, // 19: gplay.AndroidCheckinRequest.deviceConfiguration:type_name -> gplay.DeviceConfigurationProto
+	19, // 20: gplay.AndroidCheckinProto.build:type_name -> gplay.AndroidBuildProto
+	22, // 21: gplay.DeviceConfigurationProto.deviceFeature:type_name -> gplay.DeviceFeature
+	21, // 22: gplay.UploadDeviceConfigRequest.deviceConfiguration:type_name -> gplay.DeviceConfigurationProto
+	23, // [23:23] is the sub-list for method output_type
+	23, // [23:23] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_internal_gplay_apkdl_proto_init() }
@@ -2060,7 +2135,7 @@ func file_internal_gplay_apkdl_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_gplay_apkdl_proto_rawDesc), len(file_internal_gplay_apkdl_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   24,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -24,7 +24,7 @@ import (
 // splits) is written as a ZIP container of those exact files, named dst, which is
 // the .apks format bundletool, SAI and APKEditor understand; apk-dl does not merge
 // or re-sign anything.
-func saveAPK(ctx context.Context, dst string, dl *delivery, hc *http.Client, progress io.Writer) (int64, error) {
+func saveAPK(ctx context.Context, dst string, dl *delivery, hc *http.Client, progress io.Writer, verify func(path string, files []remoteFile) error) (int64, error) {
 	files := dl.files()
 	dir := filepath.Dir(dst)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(dst)+".part-*")
@@ -48,6 +48,15 @@ func saveAPK(ctx context.Context, dst string, dl *delivery, hc *http.Client, pro
 			return 0, err
 		}
 		defer os.RemoveAll(staged)
+		if verify != nil {
+			// Each APK is checked before it is packed, so what goes into the
+			// archive is exactly what was verified.
+			for _, file := range files {
+				if err := verify(filepath.Join(staged, file.name), []remoteFile{file}); err != nil {
+					return 0, err
+				}
+			}
+		}
 		total, err = writeAPKS(tmp, staged, files)
 		if err != nil {
 			return 0, err
@@ -59,6 +68,11 @@ func saveAPK(ctx context.Context, dst string, dl *delivery, hc *http.Client, pro
 		n, err := download(ctx, tmp, files[0], dl, hc, progress)
 		if err != nil {
 			return 0, err
+		}
+		if verify != nil {
+			if err := verify(tmpName, files); err != nil {
+				return 0, err
+			}
 		}
 		total = n
 	}

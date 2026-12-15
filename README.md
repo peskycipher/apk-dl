@@ -11,11 +11,11 @@ apk-dl: 100% 2.6 MiB/s
 apk-dl: wrote com.bitwarden.vault.apks (Bitwarden Password Manager 2026.12.0, APKS archive of base + 3 splits, 50.7 MiB)
 ```
 
-Bitwarden ships as an Android App Bundle, so the output is `.apks` — a ZIP of the
-verified `base.apk` and its splits, installable with `adb install-multiple`.
-Naming it `.apk` stops with a message that says so, since the base alone would
-install and then crash. An app that is not a bundle is written as an ordinary
-`.apk`.
+Bitwarden ships as an Android App Bundle, so the file is a ZIP of `base.apk` and
+its splits — installable with `adb install-multiple`, so `.apks` is the honest
+name. If you name it `.apk`, apk-dl still writes it there and says what it is,
+because a bundle cannot be one installable APK. An app that is not a bundle is
+written as an ordinary `.apk`. Missing output directories are created.
 
 Quote the URL: without quotes the shell interprets `&`.
 
@@ -34,7 +34,12 @@ Quote the URL: without quotes the shell interprets `&`.
    atomically. An app bundle's base and splits are packed into one `.apks`
    archive first. Any failure deletes the partial files; an existing
    destination is never overwritten.
-5. Exits `0` on success, `1` on a Play/network/filesystem failure, `2` on bad
+5. With `-verify`, asks the Android SDK's own `apksigner` to verify every
+   downloaded APK and compares its signer certificate with the publisher
+   certificate Play reported. A mismatch, a bad signature, or a missing
+   `apksigner` refuses the file — it never writes an unverified APK under that
+   flag.
+6. Exits `0` on success, `1` on a Play/network/filesystem failure, `2` on bad
    arguments, URL or output path.
 
 ## Requirements
@@ -44,6 +49,7 @@ Quote the URL: without quotes the shell interprets `&`.
 | Go | 1.25 or newer |
 | Third-party Go modules | `google.golang.org/protobuf`; `github.com/chromedp/chromedp` (only for the browser step of `-login`) |
 | Browser (for `-login`) | any Chromium-family browser: Chromium, Chrome, Brave, Edge |
+| `apksigner` (for `-verify`) | Android SDK build-tools; found on `PATH`, via `ANDROID_HOME`/`ANDROID_SDK_ROOT`, or `APKDL_APKSIGNER` |
 | Protobuf compiler | `protoc` + `protoc-gen-go`, **only** to regenerate `internal/gplay/apkdl.pb.go`; the generated file is committed |
 | Google account | one that can see the app, with a Play token (below) |
 | Network | direct HTTPS to `android.clients.google.com`; proxies via `HTTP(S)_PROXY` |
@@ -197,6 +203,7 @@ usage: apk-dl -o FILE.apk PLAY_URL
   -sdk int     device API level to present to Play (default 35)
   -t string    file containing the Play token (default $APKDL_TOKEN_FILE, else $APKDL_TOKEN)
   -v           log each Play request to stderr
+  -verify      verify each APK's signature with apksigner before writing
 ```
 
 Sample invocation, the Bitwarden example from the request:
@@ -245,8 +252,9 @@ Common failures, all reported in one line on stderr:
 | `has not accepted the Google Play terms of service` | account never opened Play; apk-dl will not accept them for you |
 | `no such package on this account's storefront` | typo, removed app, or not published in the account's country |
 | `is a paid app` | apk-dl downloads free apps only |
-| `is published as an Android App Bundle` | name the output `.apks` to get the whole split set |
-| `is a single APK, not an app bundle` | `.apks` requested for a non-bundle app; use `.apk` |
+| `is not correctly signed` | `-verify` rejected the APK (bad signature or tampered content) |
+| `signer does not match the publisher` | the APK's signer differs from the certificate Play reported for the app |
+| `apksigner not found` | `-verify` needs the Android SDK build-tools; install them or set `APKDL_APKSIGNER` |
 | `Play returned no version to request` | the client identity is stale; bump `vendingVersionCode` |
 | `checksum mismatch` | the download did not match Google's hash; retry |
 | `DF-DFERH-01` | Play's catch-all. Most often a request-shape or capability-blob mismatch rather than a bad token; retry once, then refresh `dfe.go` from a current Play client |
@@ -294,6 +302,7 @@ work around.
 main.go                 CLI: flags, URL/package/output validation, run loop
 auth.go                 OAuth → AAS token exchange, token storage and lookup
 browser.go              drives a browser through the Google sign-in for -login
+signature.go            -verify: apksigner-backed signature checks, publisher match
 play.go                 Play client: checkin, auth, details, purchase, delivery
 device.go               the impersonated handset and its device configuration
 dfe.go                  Play capability blobs (from EFForg/rs-google-play, MIT)

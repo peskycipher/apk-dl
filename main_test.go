@@ -99,7 +99,7 @@ func TestValidateOutput(t *testing.T) {
 		{"wrong extension", filepath.Join(dir, "ok.zip"), false},
 		{"existing file", existing, false},
 		{"existing directory as file", dir, false},
-		{"missing directory", filepath.Join(dir, "nope", "ok.apk"), false},
+		{"missing directory is created", filepath.Join(dir, "nope", "ok.apk"), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateOutput(tc.path)
@@ -879,47 +879,6 @@ func TestSplitDeliveryPackagesAPKS(t *testing.T) {
 	}
 }
 
-// A single APK must not be written under .apks: that would be an ordinary APK
-// mislabelled as an app-bundle archive.
-func TestSingleAPKRefusesAPKSExtension(t *testing.T) {
-	f := newFakePlay(t)
-	withFakePlay(t, f)
-	dir := t.TempDir()
-	out := filepath.Join(dir, "single.apks")
-	var stderr bytes.Buffer
-	if code := run([]string{"-o", out, testURL}, testEnv(freshConfig(t)), &stderr); code != exitUsage {
-		t.Fatalf("exit %d, want %d; stderr:\n%s", code, exitUsage, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "-o "+strings.TrimSuffix(out, ".apks")+".apk") {
-		t.Errorf("message does not offer the .apk name: %s", stderr.String())
-	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-		t.Errorf("refused run left files: %v", entries)
-	}
-	if f.downloaded {
-		t.Error("refused run still downloaded")
-	}
-}
-
-// A split delivery must not be written under .apk.
-func TestSplitDeliveryRefusesAPKExtension(t *testing.T) {
-	f := newFakePlay(t)
-	f.split = true
-	withFakePlay(t, f)
-	dir := t.TempDir()
-	out := filepath.Join(dir, "bundle.apk")
-	var stderr bytes.Buffer
-	if code := run([]string{"-o", out, testURL}, testEnv(freshConfig(t)), &stderr); code != exitUsage {
-		t.Fatalf("exit %d, want %d; stderr:\n%s", code, exitUsage, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "fix: name the output with .apks") {
-		t.Errorf("message does not ask for .apks: %s", stderr.String())
-	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-		t.Errorf("refused run left files: %v", entries)
-	}
-}
-
 // A zero version code must be refused, not sent to Play.
 func TestZeroVersionCodeIsRefused(t *testing.T) {
 	f := newFakePlay(t)
@@ -935,5 +894,33 @@ func TestZeroVersionCodeIsRefused(t *testing.T) {
 	}
 	if f.purchases != 0 {
 		t.Errorf("acquired %d times with no version", f.purchases)
+	}
+}
+
+// A bundle named .apk is written as the archive it is, with a note: the user's
+// filename is honoured rather than refused.
+func TestBundleWritesWhereAsked(t *testing.T) {
+	f := newFakePlay(t)
+	f.split = true
+	withFakePlay(t, f)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "apks", "com.bitwarden.vault.apk")
+	var stderr bytes.Buffer
+	if code := run([]string{"-o", out, testURL}, testEnv(freshConfig(t)), &stderr); code != exitOK {
+		t.Fatalf("exit %d, want 0; stderr:\n%s", code, stderr.String())
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("no output at the requested path (directory should be created): %v", err)
+	}
+	zr, err := zip.OpenReader(out)
+	if err != nil {
+		t.Fatalf("output is not the bundle archive: %v", err)
+	}
+	defer zr.Close()
+	if len(zr.File) != 3 {
+		t.Errorf("archive holds %d files, want base + 2 splits", len(zr.File))
+	}
+	if !strings.Contains(stderr.String(), "note:") || !strings.Contains(stderr.String(), "install-multiple") {
+		t.Errorf("no note that this is a ZIP of several APKs: %s", stderr.String())
 	}
 }

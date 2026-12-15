@@ -85,6 +85,9 @@ type appInfo struct {
 	InstallSize int64
 	TargetSDK   int32
 	Free        bool
+	// CertDigests are the SHA-256 hashes of the publisher's signing
+	// certificates, as Play reports them.
+	CertDigests []string
 }
 
 // remoteFile is one downloadable APK plus Google's own hashes for it.
@@ -357,6 +360,14 @@ func (c *client) details(ctx context.Context, packageName string) (*appInfo, err
 	if offers := item.GetOffer(); len(offers) > 0 {
 		info.Free = offers[0].GetMicros() == 0
 	}
+	for _, set := range ad.GetCertificateSet() {
+		for _, digest := range set.GetSha256() {
+			info.CertDigests = append(info.CertDigests, normalizeHashHex(digest))
+		}
+	}
+	for _, digest := range ad.GetCertificateHash() {
+		info.CertDigests = append(info.CertDigests, normalizeHashHex(digest))
+	}
 	return info, nil
 }
 
@@ -568,6 +579,20 @@ func deliveryErrorText(err error) string {
 		return perr.message
 	}
 	return err.Error()
+}
+
+// normalizeHashHex turns Play's certificate hash (raw bytes, sometimes base64)
+// into lowercase hex, the form apksigner prints.
+func normalizeHashHex(s string) string {
+	if raw := normalizeHash(s, 32); len(raw) == 32 {
+		const digits = "0123456789abcdef"
+		out := make([]byte, 64)
+		for i, b := range raw {
+			out[i*2], out[i*2+1] = digits[b>>4], digits[b&0xf]
+		}
+		return string(out)
+	}
+	return strings.ToLower(strings.TrimSpace(s))
 }
 
 func firstNonEmpty(values ...string) string {

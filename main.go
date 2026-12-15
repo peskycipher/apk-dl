@@ -49,6 +49,7 @@ type options struct {
 	verbose      bool
 	sdk          int
 	login        bool
+	verify       bool
 	force        bool
 	browser      string
 	loginTimeout time.Duration
@@ -63,6 +64,7 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 	fs.StringVar(&o.tokenFile, "t", "", "file containing the Play token (default $APKDL_TOKEN_FILE, else $APKDL_TOKEN)")
 	fs.BoolVar(&o.authToken, "auth", false, "treat the token as a short-lived AUTH token instead of an AAS token")
 	fs.BoolVar(&o.login, "login", false, "sign in to Google in a browser and store a Play token, then exit")
+	fs.BoolVar(&o.verify, "verify", false, "verify the APK signature with apksigner before writing the output")
 	fs.BoolVar(&o.force, "force", false, "with -login, replace an already stored token")
 	fs.StringVar(&o.browser, "browser", "", "with -login, path to the Chrome/Chromium binary to drive (default: found on PATH)")
 	fs.DurationVar(&o.loginTimeout, "login-timeout", 5*time.Minute, "with -login, how long to wait for the Google sign-in")
@@ -161,23 +163,13 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
-	// The extension must match what will actually be written: a split set is a
-	// several-file ZIP, and calling it .apk would hand the user a file no
-	// installer treats as one.
-	stem := strings.TrimSuffix(o.output, filepath.Ext(o.output))
-	switch {
-	case len(dl.splits) > 0 && !strings.EqualFold(filepath.Ext(o.output), ".apks"):
-		fmt.Fprintf(stderr, "%s is published as an Android App Bundle: Play serves base + %d splits (%s), which only install together\n"+
-			"  fix: name the output with .apks, e.g. -o %s.apks — then 'adb install-multiple base.apk split_config.*.apk' or SAI installs it\n",
-			pkg, len(dl.splits), splitNames(dl.splits), stem)
-		return exitUsage
-	case len(dl.splits) == 0 && strings.EqualFold(filepath.Ext(o.output), ".apks"):
-		fmt.Fprintf(stderr, "%s is a single APK, not an app bundle, so .apks would be a plain APK under the wrong name\n"+
-			"  fix: -o %s.apk\n",
-			pkg, stem)
-		return exitUsage
+	var verifier func(path string, files []remoteFile) error
+	if o.verify {
+		verifier = func(path string, files []remoteFile) error {
+			return checkSignature(ctx, path, files, info, stderr)
+		}
 	}
-	written, err := saveAPK(ctx, o.output, dl, c.http, stderr)
+	written, err := saveAPK(ctx, o.output, dl, c.http, stderr, verifier)
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -192,7 +184,13 @@ func run(args []string, getenv func(string) string, stderr io.Writer) int {
 		if n == 1 {
 			plural = ""
 		}
-		kind = fmt.Sprintf("APKS archive of base + %d split%s", n, plural)
+		kind = fmt.Sprintf("app-bundle archive of base + %d split%s", n, plural)
+		if !strings.EqualFold(filepath.Ext(o.output), ".apks") {
+			// The name says .apk, the content is a ZIP of several APKs. Say so
+			// rather than let the extension mislead.
+			fmt.Fprintf(stderr, "apk-dl: note: %s is a ZIP of %d APKs, not one installable APK; install with 'adb install-multiple' or rename to .apks\n",
+				o.output, n+1)
+		}
 	}
 	fmt.Fprintf(stderr, "apk-dl: wrote %s (%s %s, %s, %s)\n", o.output, orFallback(info.Title, pkg), version, kind, humanBytes(written))
 	return exitOK
@@ -400,11 +398,16 @@ func validateOutput(path string) error {
 	}
 	dir := filepath.Dir(path)
 	info, err := os.Stat(dir)
-	if err != nil {
-		return fmt.Errorf("output directory %q does not exist: %w", dir, err)
-	}
-	if !info.IsDir() {
+	switch {
+	case err == nil && !info.IsDir():
 		return fmt.Errorf("output directory %q is not a directory", dir)
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("cannot check output directory %q: %w", dir, err)
+	case errors.Is(err, os.ErrNotExist):
+		// Create it: "apks/app.apk" is a reasonable thing to type.
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("cannot create output directory %q: %w", dir, err)
+		}
 	}
 	return nil
 }
