@@ -1,0 +1,194 @@
+// Subset of the Google Play (Finsky "fdfe") protocol used by apk-dl.
+// Field numbers match the client protocol published by Aurora OSS and
+// EFForg/rs-google-play.
+syntax = "proto2";
+
+package gplay;
+
+option go_package = "github.com/peskycipher/apk-dl/internal/gplay";
+
+message ResponseWrapper {
+  optional Payload payload = 1;
+  optional ServerCommands commands = 2;
+}
+
+message Payload {
+  optional DetailsResponse detailsResponse = 2;
+  optional BuyResponse buyResponse = 4;
+  optional DeliveryResponse deliveryResponse = 21;
+  optional UploadDeviceConfigResponse uploadDeviceConfigResponse = 28;
+  optional TocResponse tocResponse = 6;
+}
+
+message TocResponse {
+  optional string tosToken = 7;
+  optional string cookie = 22;
+}
+
+message ServerCommands {
+  optional bool clearCache = 1;
+  optional string displayErrorMessage = 2;
+}
+
+message DetailsResponse {
+  optional Item item = 4;
+}
+
+message Item {
+  optional string title = 5;
+  optional string creator = 6;
+  repeated Offer offer = 8;
+  optional DocumentDetails details = 13;
+}
+
+message DocumentDetails {
+  optional AppDetails appDetails = 1;
+}
+
+message AppDetails {
+  optional string developerName = 1;
+  optional int32 versionCode = 3;
+  optional string versionString = 4;
+  optional int64 installationSize = 9;
+  optional string packageName = 14;
+  repeated string splitId = 25;
+  optional int32 targetSdkVersion = 32;
+}
+
+message Offer {
+  optional int64 micros = 1;
+  optional string currencyCode = 2;
+  optional int32 offerType = 8 [default = 1];
+}
+
+message DeliveryResponse {
+  optional int32 status = 1 [default = 1];
+  optional AndroidAppDeliveryData appDeliveryData = 2;
+}
+
+message AndroidAppDeliveryData {
+  optional int64 downloadSize = 1;
+  optional string sha1 = 2;
+  optional string downloadUrl = 3;
+  repeated AppFileMetadata additionalFile = 4;
+  repeated HttpCookie downloadAuthCookie = 5;
+  repeated SplitDeliveryData splitDeliveryData = 15;
+  optional string sha256 = 19;
+}
+
+message SplitDeliveryData {
+  optional string name = 1;
+  optional int64 downloadSize = 2;
+  optional string sha1 = 4;
+  optional string downloadUrl = 5;
+  optional string sha256 = 9;
+}
+
+message AppFileMetadata {
+  optional int32 fileType = 1;
+  optional int32 versionCode = 2;
+  optional int64 size = 3;
+  optional string downloadUrl = 4;
+  optional string sha1 = 8;
+}
+
+message HttpCookie {
+  optional string name = 1;
+  optional string value = 2;
+}
+
+message BuyResponse {
+  optional PurchaseStatusResponse purchaseStatusResponse = 39;
+  optional string encodedDeliveryToken = 55;
+}
+
+message PurchaseStatusResponse {
+  optional int32 status = 1;
+  optional string statusMsg = 2;
+  optional AndroidAppDeliveryData appDeliveryData = 8;
+}
+
+message AndroidCheckinRequest {
+  optional int64 id = 2;
+  optional AndroidCheckinProto checkin = 4;
+  optional string locale = 6;
+  optional int64 loggingId = 7;
+  optional string timeZone = 12;
+  optional int32 version = 14;
+  optional DeviceConfigurationProto deviceConfiguration = 18;
+  optional int32 fragment = 20;
+}
+
+message AndroidCheckinProto {
+  optional AndroidBuildProto build = 1;
+  optional int64 lastCheckinMsec = 2;
+  optional string cellOperator = 6;
+  optional string simOperator = 7;
+  optional string roaming = 8;
+  optional int32 userNumber = 9;
+}
+
+message AndroidBuildProto {
+  optional string id = 1;
+  optional string product = 2;
+  optional string carrier = 3;
+  optional string radio = 4;
+  optional string bootloader = 5;
+  optional string client = 6;
+  optional int64 timestamp = 7;
+  optional int32 googleServices = 8;
+  optional string device = 9;
+  optional int32 sdkVersion = 10;
+  optional string model = 11;
+  optional string manufacturer = 12;
+  optional string buildProduct = 13;
+  optional bool otaInstalled = 14;
+}
+
+message AndroidCheckinResponse {
+  optional bool statsOk = 1;
+  optional int64 timeMsec = 3;
+  optional bool marketOk = 6;
+  optional fixed64 androidId = 7;
+  optional fixed64 securityToken = 8;
+  optional string deviceCheckinConsistencyToken = 12;
+}
+
+message DeviceConfigurationProto {
+  optional int32 touchScreen = 1;
+  optional int32 keyboard = 2;
+  optional int32 navigation = 3;
+  optional int32 screenLayout = 4;
+  optional bool hasHardKeyboard = 5;
+  optional bool hasFiveWayNavigation = 6;
+  optional int32 screenDensity = 7;
+  optional int32 glEsVersion = 8;
+  repeated string systemSharedLibrary = 9;
+  repeated string systemAvailableFeature = 10;
+  repeated string nativePlatform = 11;
+  optional int32 screenWidth = 12;
+  optional int32 screenHeight = 13;
+  repeated string systemSupportedLocale = 14;
+  repeated string glExtension = 15;
+  optional int32 deviceClass = 16;
+  optional int32 maxApkDownloadSizeMb = 17 [default = 50];
+  optional int32 smallestScreenWidthDP = 18;
+  optional int32 lowRamDevice = 19 [default = 0];
+  optional int64 totalMemoryBytes = 20 [default = 8354971648];
+  optional int32 maxNumOfCpuCores = 21 [default = 8];
+  repeated DeviceFeature deviceFeature = 26;
+}
+
+message DeviceFeature {
+  optional string name = 1;
+  optional int32 value = 2;
+}
+
+message UploadDeviceConfigRequest {
+  optional DeviceConfigurationProto deviceConfiguration = 1;
+  optional string manufacturer = 2;
+}
+
+message UploadDeviceConfigResponse {
+  optional string uploadDeviceConfigToken = 1;
+}

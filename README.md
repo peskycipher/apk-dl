@@ -1,0 +1,230 @@
+# apk-dl
+
+Download one Android APK straight from the Google Play Store, given the store
+URL.
+
+```console
+$ apk-dl -o com.bitwarden.vault.apk 'https://play.google.com/store/apps/details?id=com.x8bit.bitwarden&pli=1'
+apk-dl:  10% 3.1 MiB/s
+...
+apk-dl: 100% 4.2 MiB/s
+apk-dl: wrote com.bitwarden.vault.apk (Bitwarden Password Manager 2024.12.3, 27.4 MiB)
+```
+
+Quote the URL: without quotes the shell interprets `&`.
+
+## What it does
+
+1. Parses the package ID out of the URL (`id=...`), rejecting any host other
+   than `play.google.com`, any path other than `/store/apps/details`, and any
+   `id` that is not a valid Android package name.
+2. Validates the output path (`*.apk`, parent directory exists, target absent)
+   before touching the network.
+3. Signs in to Play with your account token, reads the app's current version,
+   and requests that version's download from Google's delivery service.
+4. Streams the APK to a hidden temp file next to the destination, printing
+   progress on stderr, verifies it against the SHA-256/SHA-1 Google returned
+   plus the ZIP header, then hard-links it into place. Any failure deletes the
+   partial file; an existing destination is never overwritten.
+5. Exits `0` on success, `1` on a Play/network/filesystem failure, `2` on bad
+   arguments, URL or output path.
+
+## Requirements
+
+| | |
+|---|---|
+| Go | 1.23 or newer (built with 1.27) |
+| Third-party Go module | `google.golang.org/protobuf` — nothing else |
+| Protobuf compiler | `protoc` + `protoc-gen-go`, **only** to regenerate `internal/gplay/apkdl.pb.go`; the generated file is committed |
+| Google account | one that can see the app, with a Play token (below) |
+| Network | direct HTTPS to `android.clients.google.com`; proxies via `HTTP(S)_PROXY` |
+
+## Build and test
+
+```console
+$ git clone <this repo> apk-dl && cd apk-dl
+$ go build -o apk-dl .
+$ go test ./...
+$ ./apk-dl -h
+```
+
+Regenerating the protocol bindings after editing `internal/gplay/apkdl.proto`:
+
+```console
+$ go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.6
+$ protoc -I . --go_out=. --go_opt=paths=source_relative internal/gplay/apkdl.proto
+```
+
+## Credentials
+
+There is **no public, documented Google Play download API**. apk-dl speaks the
+same private protocol the Play Store app uses (Finsky `fdfe`), so it authenticates
+like a Play client: with a Google account email plus a Play token. Nothing works
+anonymously.
+
+The token is a bearer credential for your Google account. It is read only from
+the environment or a file, never from a command-line flag, so it stays out of
+your shell history and out of `ps`.
+
+Two kinds are accepted:
+
+| Kind | Look | How apk-dl uses it |
+|---|---|---|
+| **AAS token** (default) | `aas_et/...` | exchanged once per run for a short-lived Play AUTH token |
+| **AUTH token** (`-auth`) | `ya29....` | used as-is; expires in about an hour |
+
+To obtain an AAS token for an account you control: sign in at
+<https://accounts.google.com/EmbeddedSetup> with browser devtools open, and copy
+the `oauth_token` cookie (`oauth2_4/...`) from the last `accounts.google.com`
+request. That one-shot token is what a tool like
+[`apkeep`](https://github.com/EFForg/apkeep) (`apkeep -e you@gmail.com --oauth-token 'oauth2_4/…'`)
+exchanges for the long-lived AAS token it prints. apk-dl does not automate that
+exchange: it takes the AAS token, and `-auth` exists for token dispensers that
+hand out AUTH tokens directly.
+
+Supply them:
+
+```console
+$ export APKDL_EMAIL='you@gmail.com'
+$ export APKDL_TOKEN='aas_et/…'          # or: APKDL_TOKEN_FILE=$HOME/.config/apk-dl/token
+$ chmod 600 "$HOME/.config/apk-dl/token"
+```
+
+Flags: `-e EMAIL` overrides `APKDL_EMAIL`; `-t FILE` overrides the token file.
+
+The first request of every run registers a throwaway device identity with Google
+(a "checkin"), then uploads that device's configuration — Play needs it to decide
+which app version your device may receive. Nothing is cached on disk.
+
+## Supported Android versions and architectures
+
+apk-dl pretends to be a Pixel 9a running Android 15 (API 35) with an
+`arm64-v8a` primary ABI, `armeabi-v7a` and `x86_64` also declared. `-sdk N`
+(21–40) changes the API level it claims, which changes what Play will serve —
+use `-sdk 21` to check whether a device on Android 5 could install the app.
+
+What you get is whatever **one** APK Google hands that device:
+
+- A single, self-contained APK that installs on any device the app supports
+  (all ABIs inside one file: the usual case for apps without Android App Bundles,
+  and what Play still produces for a client that does not request splits).
+- If Play answers with an **app bundle split set** (`base.apk` +
+  `split_config.arm64_v8a.apk` + `split_config.xxhdpi.apk` + …), apk-dl refuses
+  with `delivered as a split set (...)` and writes nothing: those pieces only
+  work together, and apk-dl will not hand you a base APK that installs and then
+  crashes on a missing native library. Use `bundletool` or APKEditor to merge
+  such a set into a universal APK.
+
+The claim above is a property of the *device profile*, not a guarantee: if Play
+returns splits the tool reports it and stops.
+
+Not downloaded and not supported: **paid or DRM'd apps** (refused before any
+download), **expansion files (`.obb`)**, **asset packs**, and **specific older
+version codes** (Play serves the current one for that device).
+
+## Usage
+
+```
+usage: apk-dl -o FILE.apk PLAY_URL
+
+  -auth        treat the token as a short-lived AUTH token instead of an AAS token
+  -e string    Google account email (default $APKDL_EMAIL)
+  -o string    write the APK to this file (required)
+  -sdk int     device API level to present to Play (default 35)
+  -t string    file containing the Play token (default $APKDL_TOKEN_FILE, else $APKDL_TOKEN)
+  -v           log each Play request to stderr
+```
+
+Sample invocation, the Bitwarden example from the request:
+
+```console
+$ export APKDL_EMAIL='you@gmail.com'
+$ export APKDL_TOKEN_FILE="$HOME/.config/apk-dl/token"
+$ ./apk-dl -o com.bitwarden.vault.apk \
+    'https://play.google.com/store/apps/details?id=com.x8bit.bitwarden&pli=1'
+apk-dl:  10% 6.8 MiB/s
+apk-dl:  20% 7.4 MiB/s
+...
+apk-dl: wrote com.bitwarden.vault.apk (Bitwarden Password Manager 2024.12.3, 27.4 MiB)
+$ unzip -l com.bitwarden.vault.apk | head -3
+```
+
+Diagnosing a failure:
+
+```console
+$ ./apk-dl -v -o x.apk 'https://play.google.com/store/apps/details?id=com.example'
+apk-dl: checkin: registering device Pixel 9a
+apk-dl: checkin: device id 3f912be881245a77
+apk-dl: POST uploadDeviceConfig
+apk-dl: auth: exchanging the AAS token for a Play session
+apk-dl: GET toc
+apk-dl: GET details
+apk-dl: GET delivery
+apk-dl:  10% 6.8 MiB/s
+```
+
+Common failures, all reported in one line on stderr:
+
+| Message | Cause |
+|---|---|
+| `Play requires a signed-in account` | no `APKDL_EMAIL`/`APKDL_TOKEN` |
+| `Google rejected the Play credentials` | stale/invalid token, or wrong account |
+| `has not accepted the Google Play terms of service` | account never opened Play; apk-dl will not accept them for you |
+| `no such package on this account's storefront` | typo, removed app, or not published in the account's country |
+| `is a paid app` | apk-dl downloads free apps only |
+| `delivered as a split set (...)` | Play has no single APK for this device profile |
+| `checksum mismatch` | the download did not match Google's hash; retry |
+| `DF-DFERH-01` | Play's catch-all: stale session/headers. Retry with a fresh token; if it lasts, refresh `dfe.go` from a current Play client |
+
+`DF-DFERH-01` is the failure mode to expect when Google rotates its client
+protocol: the `X-DFE-Encoded-Targets`/`X-DFE-Phenotype` blobs in `dfe.go` are
+copied from `EFForg/rs-google-play` and Aurora OSS. Replace them from a current
+client when Play starts refusing every request with good credentials.
+
+## Legal and terms-of-service constraints
+
+Using this tool means using the Google Play service through an unofficial
+client, and the constraints that apply are Google's, not this project's:
+
+- **Google Play Terms of Service** (<https://play.google.com/about/play-terms/>,
+  checked 2026-12-16) grant a licence to Content "for your personal,
+  non-commercial use only", and prohibit selling, renting, redistributing,
+  transmitting, modifying or sublicensing Content to any third party,
+  "including with regard to any downloads of Content that you may obtain
+  through Google Play". They also prohibit attempting to circumvent security
+  features that restrict access to Play or its Content.
+- The Play ToS also require a valid Google account and make you responsible for
+  its security, and Google may disable an account that violates the Terms.
+
+So: use apk-dl for **your own** apps, on **your own** devices, for
+interoperability, backup, analysis or security research you are entitled to do —
+not to republish, mirror or redistribute someone else's app, and not to build a
+competing store or a bulk APK-scraping service. Downloading an APK does not
+grant you a licence to that app beyond the one its publisher gives you; paid and
+DRM'd apps are deliberately out of reach.
+
+Practical risks to weigh before using a real account: automated Play clients are
+detected and rate-limited, and there is a real, non-zero chance Google suspends
+the account used. Use an account you are willing to lose. An app's absence from
+Play in your country (`no such package`) is a regional restriction, not a bug to
+work around.
+
+## Layout
+
+```
+main.go                 CLI: flags, URL/package/output validation, run loop
+play.go                 Play client: checkin, auth, details, purchase, delivery
+device.go               the impersonated handset and its device configuration
+dfe.go                  Play capability blobs (from EFForg/rs-google-play, MIT)
+output.go               atomic download, progress, hash + ZIP verification
+internal/gplay/apkdl.proto   the protocol subset, protobuf source of truth
+internal/gplay/apkdl.pb.go   generated bindings (committed)
+```
+
+`dfe.go`'s two capability blobs are copied from
+[`EFForg/rs-google-play`](https://github.com/EFForg/rs-google-play)
+(`gpapi/src/consts.rs`), MIT licensed — its copyright and permission notice is
+in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and applies to those
+constants. The `.proto` field numbers follow the protocol definitions that
+project and Aurora OSS publish; device configuration fields follow the
+`device.properties` format they use. No other third-party code is included.
