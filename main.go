@@ -184,6 +184,18 @@ func login(o *options, getenv func(string) string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "apk-dl: -login needs the account email in APKDL_EMAIL (or -e)")
 		return exitUsage
 	}
+	// Catch the common mistake cheaply: google.com session cookies (SIDCC,
+	// __Secure-*PSID*, SID, HSID, SSID) are not Play credentials, and sending
+	// one to the auth endpoint is a pointless exposure of the account.
+	if !strings.HasPrefix(oauth, "oauth2_") {
+		name := oauth
+		if i := strings.IndexByte(name, '='); i > 0 {
+			name = name[:i]
+		}
+		fmt.Fprintf(stderr, "apk-dl: that is not a Play OAuth token%s\n", hintNotOAuth(name))
+		fmt.Fprintln(stderr, "  -login needs the oauth_token cookie from the EmbeddedSetup sign-in, which starts with oauth2_4/")
+		return exitUsage
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -232,6 +244,21 @@ func login(o *options, getenv func(string) string, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "apk-dl: downloads now need no credentials in the environment\n")
 	return exitOK
+}
+
+// hintNotOAuth names what a rejected -login value looks like, since browser
+// session cookies are the usual mix-up. It never echoes the value: whatever it
+// is, it was offered as a credential.
+func hintNotOAuth(cookieName string) string {
+	upper := strings.ToUpper(cookieName)
+	switch {
+	case strings.Contains(upper, "SIDCC"), strings.Contains(upper, "PSID"), upper == "SID", upper == "HSID", upper == "SSID":
+		return ": " + cookieName + " is a google.com session cookie, not a Play credential — never paste those anywhere"
+	case cookieName == "":
+		return ""
+	default:
+		return ""
+	}
 }
 
 func fail(stderr io.Writer, err error) int {

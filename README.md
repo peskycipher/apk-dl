@@ -87,6 +87,10 @@ apk-dl: stored a Play token for you@gmail.com in /home/you/.config/apk-dl/token
 apk-dl: downloads now need no credentials in the environment
 ```
 
+Not a valid value: any google.com browser cookie (`SIDCC`, `__Secure-*PSIDCC`,
+`SID`, `HSID`, `SSID`), an AUTH token (`ya29.…`), or a password. `-login` rejects
+those before making a request, and never echoes them back.
+
 Getting `APKDL_OAUTH_TOKEN`: open
 <https://accounts.google.com/EmbeddedSetup> with browser devtools on the
 Network tab, sign in, accept the terms if prompted, then take the `oauth_token`
@@ -194,6 +198,7 @@ Common failures, all reported in one line on stderr:
 |---|---|
 | `Play requires a signed-in account` | no stored token and no `APKDL_*` credentials |
 | `the OAuth token is single-use` | `-login` was given a token that was already spent |
+| `that is not a Play OAuth token` | a session cookie or AUTH token was passed to `-login` instead of the `oauth2_4/…` cookie |
 | `... already exists; pass -force` | `-login` would replace the stored token (checked before the OAuth token is spent) |
 | `token stored, but Play refused it` | verification after storing failed; the token is kept for a retry |
 | `Google rejected the Play credentials` | stale/invalid token, or wrong account |

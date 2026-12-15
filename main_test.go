@@ -674,3 +674,33 @@ func TestLoginKeepsTokenWhenVerificationFails(t *testing.T) {
 		t.Errorf("message does not say the token was kept: %s", stderr.String())
 	}
 }
+
+// Browser session cookies are the usual wrong paste; reject before any network.
+func TestLoginRejectsNonOAuthToken(t *testing.T) {
+	f := newFakePlay(t)
+	withFakePlay(t, f)
+	for _, tc := range []struct {
+		value, want string
+	}{
+		{"SIDCC=SYNTHETIC-NOT-A-REAL-COOKIE", "session cookie"},
+		{"__Secure-1PSIDCC=SYNTHETIC-NOT-A-REAL-COOKIE", "session cookie"},
+		{"ya29.a0AfH6SMA", "starts with oauth2_4/"},
+	} {
+		env := map[string]string{
+			"APKDL_EMAIL": "user@example.com", "APKDL_OAUTH_TOKEN": tc.value, "APKDL_CONFIG": freshConfig(t),
+		}
+		var stderr bytes.Buffer
+		if code := run([]string{"-login"}, envOf(env), &stderr); code != exitUsage {
+			t.Fatalf("%q: exit %d, want %d", tc.value, code, exitUsage)
+		}
+		if !strings.Contains(stderr.String(), tc.want) {
+			t.Errorf("%q: stderr lacks %q: %s", tc.value, tc.want, stderr.String())
+		}
+		if strings.Contains(stderr.String(), tc.value) {
+			t.Errorf("error echoed the supplied credential into stderr")
+		}
+	}
+	if f.exchanges != 0 {
+		t.Errorf("a non-OAuth value reached the auth endpoint (%d exchanges)", f.exchanges)
+	}
+}
